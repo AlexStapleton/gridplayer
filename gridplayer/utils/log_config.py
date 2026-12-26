@@ -1,7 +1,8 @@
 import logging
 import sys
+import time
 from logging.config import dictConfig
-from logging.handlers import QueueHandler, QueueListener
+from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 from pathlib import Path
 
 from PyQt6 import QtCore
@@ -73,8 +74,29 @@ class QtLogHandler:
         self._log.log(log_level, message.strip())
 
 
+class RotatingLog(RotatingFileHandler):
+    """Goes on in the same file where it can't be put away: Windows won't
+    rename one another GridPlayer has open, and every line after was lost."""
+
+    RETRY_S = 600
+
+    _retry_at = 0.0
+
+    def shouldRollover(self, record):
+        return time.monotonic() >= self._retry_at and super().shouldRollover(record)
+
+    def doRollover(self):
+        try:
+            super().doRollover()
+        except PermissionError:
+            self._retry_at = time.monotonic() + self.RETRY_S
+
+            if self.stream is None:
+                self.stream = self._open()
+
+
 def config_log(
-    log_path: Path,
+    log_path: Path | None,
     log_level: int,
     max_log_size: int | None = None,
     max_log_backups: int | None = None,
@@ -116,9 +138,18 @@ def config_log(
     }
 
     if max_log_size is not None and max_log_backups is not None:
-        config["handlers"]["file"]["class"] = "logging.handlers.RotatingFileHandler"
+        config["handlers"]["file"]["class"] = f"{__name__}.{RotatingLog.__name__}"
         config["handlers"]["file"]["maxBytes"] = max_log_size
         config["handlers"]["file"]["backupCount"] = max_log_backups
+
+    if sys.__stderr__ is None:
+        # a packaged one on Windows has no console: each line raised there
+        del config["handlers"]["console_stderr"]
+        config["root"]["handlers"].remove("console_stderr")
+
+    if log_path is None:
+        del config["handlers"]["file"]
+        config["root"]["handlers"].remove("file")
 
     dictConfig(config)
 
