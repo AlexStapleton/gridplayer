@@ -113,7 +113,8 @@ def resolve_url(
         except BadURLException as e:
             _log.debug(f"{resolver.__name__}: {e}")
             failure = failure or e
-        except Exception as e:
+        # a site's plugin can as well end the process as it looks
+        except (Exception, SystemExit) as e:
             log_failure(_log, f"{resolver.__name__} failed", e, logging.WARNING)
             failure = failure or e
 

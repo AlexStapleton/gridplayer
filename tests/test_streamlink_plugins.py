@@ -1,5 +1,6 @@
 """Streamlink plugins of the user's own, from a folder beside settings.ini."""
 
+import logging
 import os
 import sys
 import threading
@@ -11,14 +12,14 @@ from gridplayer.utils import streamlink_plugins
 from gridplayer.utils.streamlink_plugins import (
     EXAMPLE_NAME,
     SETTING,
-    add_user_plugins,
     argument_defaults,
     make_plugins_dir,
+    session_with_plugins,
     user_plugins,
 )
 from gridplayer.utils.url_resolve import resolver_streamlink
 from gridplayer.utils.url_resolve.resolver_streamlink import StreamlinkResolver
-from gridplayer.utils.url_resolve.static import NoResolverPlugin
+from gridplayer.utils.url_resolve.static import NoResolverPlugin, ResolverFailed
 
 PLUGIN = """
 import re
@@ -36,6 +37,18 @@ class Site(Plugin):
 __plugin__ = Site
 """
 
+BAD_PLUGIN = r"""import re
+import logging
+from streamlink.plugin import Plugin, pluginmatcher
+from streamlink.stream.dash import DASHStream
+log = logging.getLogger(__name__)
+@pluginmatcher(re.compile(r"https?://bad\.example/"))
+class Bad(Plugin):
+    def _get_streams(self):
+        BODY
+__plugin__ = Bad
+"""
+
 
 @pytest.fixture(autouse=True)
 def folder(tmp_path, monkeypatch):
@@ -44,6 +57,7 @@ def folder(tmp_path, monkeypatch):
     folder = tmp_path / "plugins"
     monkeypatch.setattr(streamlink_plugins, "plugins_dir", lambda: folder)
     monkeypatch.setattr(streamlink_plugins, "_loaded", None)
+    monkeypatch.setattr(streamlink_plugins, "_table", None)
 
     yield folder
 
@@ -243,8 +257,7 @@ class TestInUse:
         add("twitch.py", host="www.twitch.tv")
         switched(True)
 
-        session = Streamlink()
-        add_user_plugins(session)
+        session = session_with_plugins()
 
         name, plugin, _url = session.resolve_url("https://www.twitch.tv/")
         assert name == "twitch"
@@ -254,9 +267,92 @@ class TestInUse:
         add("one.py")
         switched(True)
 
-        session = Streamlink()
-        add_user_plugins(session)
+        session = session_with_plugins()
 
         name, plugin, _url = session.resolve_url("https://www.twitch.tv/nasa")
         assert name == "twitch"
         assert argument_defaults(plugin) is None
+
+    def test_one_table_serves_every_session(self, add, switched):
+        switched(True)
+        first = session_with_plugins()
+        assert session_with_plugins().plugins is first.plugins
+
+        # till there is another plugin, or they are turned off
+        add("one.py")
+        second = session_with_plugins()
+        assert "one" in second.plugins
+        assert "one" not in first.plugins
+
+        switched(False)
+        assert "one" not in session_with_plugins().plugins
+
+    def test_many_links_of_streamlinks_own_at_once(self, switched):
+        switched(False)
+        sites = (
+            "https://www.twitch.tv/a",
+            "https://vimeo.com/1",
+            "https://ok.ru/video/1",
+        )
+        found = []
+
+        def _look(url):
+            found.append(session_with_plugins().resolve_url(url)[0])
+
+        threads = [
+            threading.Thread(target=_look, args=(url,))
+            for url in sites
+            for _ in range(8)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert sorted(set(found)) == ["okru", "twitch", "vimeo"]
+        assert len(found) == 24
+
+    @pytest.mark.parametrize(
+        ("body", "said"),
+        [
+            ("return None", "bad.py found no streams"),
+            (
+                "return {'1080p': DASHStream(self.session, None)}",
+                "bad.py found only what can't be played: DASHStream",
+            ),
+            ("return {}['hls']", "bad.py: KeyError: 'hls' (line 9)"),
+            ("raise SystemExit(1)", "bad.py: SystemExit: 1 (line 9)"),
+        ],
+    )
+    def test_what_is_wrong_is_said_of_the_plugin(self, add, switched, body, said):
+        """The cell said the link was a web page, or only "'hls'"."""
+
+        add("bad.py", BAD_PLUGIN.replace("BODY", body))
+        switched(True)
+
+        with pytest.raises(ResolverFailed) as raised:
+            StreamlinkResolver("https://bad.example/").resolve()
+
+        assert str(raised.value.__cause__) == said
+
+    @pytest.mark.parametrize(
+        ("level", "is_said"), [("DEBUG", True), ("WARNING", False)]
+    )
+    def test_what_it_logs_is_in_the_log(
+        self, add, switched, monkeypatch, level, is_said
+    ):
+        monkeypatch.setattr(logging.root, "level", getattr(logging, level))
+        add("bad.py", BAD_PLUGIN.replace("BODY", "log.debug('asked the site')"))
+        switched(True)
+
+        said = []
+        handler = logging.Handler()
+        handler.emit = lambda record: said.append(record.getMessage())
+        monkeypatch.setattr(logging.root, "handlers", [handler])
+        # an earlier level is kept with each logger
+        logging.root.manager._clear_cache()
+
+        with pytest.raises(ResolverFailed):
+            StreamlinkResolver("https://bad.example/").resolve()
+
+        assert ("asked the site" in said) is is_said

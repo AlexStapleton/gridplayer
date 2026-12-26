@@ -106,7 +106,7 @@ def _relayed(session_headers=None):
 
 class TestTheStreamlinkSide:
     def test_the_resolver(self, mocker, proxy_set, no_cookies):
-        mocker.patch.object(resolver_streamlink, "Streamlink", _FakeSession)
+        mocker.patch.object(resolver_streamlink, "session_with_plugins", _FakeSession)
 
         session = resolver_streamlink.StreamlinkResolver("http://host/v")._session
 

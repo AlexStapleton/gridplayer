@@ -322,6 +322,9 @@ What to know when writing one:
 - HLS (`.m3u8`) and plain HTTP streams play. DASH streams from a plugin don't.
 - Only a stream's address and headers are used. Playlist or segment classes of the plugin's own are not.
 - YouTube links always go to yt-dlp.
+- What a plugin logs is in GridPlayer's log, at the level set in **Settings -> Logging**: Debug for all of it. It can log
+  its own tokens, so look before you share a log.
+- Each file is on its own: one can't import another.
 - Options a plugin has are at their defaults.
 - The packaged versions come with only the Python modules GridPlayer and Streamlink use.
 - Streams with DRM don't play, with a plugin or without.

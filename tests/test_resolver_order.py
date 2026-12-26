@@ -27,7 +27,7 @@ def _resolver(asked, name, takes=True, result=None):
         def resolve(self):
             if result is None:
                 raise NoResolverPlugin
-            if isinstance(result, Exception):
+            if isinstance(result, BaseException):
                 raise result
             return result
 
@@ -82,7 +82,9 @@ def test_one_that_does_not_take_the_link_is_passed_over(resolvers):
     assert tried == []
 
 
-@pytest.mark.parametrize("error", [KeyError("changed"), BadURLException("no streams")])
+@pytest.mark.parametrize(
+    "error", [KeyError("changed"), BadURLException("no streams"), SystemExit(1)]
+)
 def test_one_going_wrong_does_not_keep_the_next_from_being_asked(resolvers, error):
     asked = []
     resolvers(

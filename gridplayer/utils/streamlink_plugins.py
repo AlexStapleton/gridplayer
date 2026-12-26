@@ -86,6 +86,10 @@ class UserPlugins:
 _lock = threading.Lock()
 _loaded: tuple[tuple, UserPlugins] | None = None
 
+# see session_with_plugins
+_table_lock = threading.Lock()
+_table: tuple[UserPlugins | None, object] | None = None
+
 
 def plugins_dir() -> Path:
     return get_app_data_dir() / FOLDER_NAME
@@ -103,12 +107,66 @@ def make_plugins_dir() -> Path:
     return folder
 
 
-def add_user_plugins(session: "Streamlink") -> None:
-    """Have the session ask the user's plugins as well, where that is on. One
-    named as one of Streamlink's own is used in its place."""
+def session_with_plugins() -> "Streamlink":
+    """A session to look a link up with: Streamlink's plugins, and the user's
+    where that is on. One named as one of Streamlink's own is used in its
+    place.
 
-    if Settings().get(SETTING):
-        session.plugins.update(user_plugins().plugins)
+    They all share one table of them. Read anew for each session it took half of
+    what looking a link up does.
+    """
+
+    global _table
+
+    from streamlink import Streamlink
+
+    users = user_plugins() if Settings().get(SETTING) else None
+
+    with _table_lock:
+        if _table is None or _table[0] is not users:
+            _table = users, _shared_table(users)
+
+        table = _table[1]
+
+    session = Streamlink(plugins_builtin=False)
+    session.plugins = table
+
+    return session
+
+
+def _shared_table(users: "UserPlugins | None"):
+    from streamlink.session.plugins import StreamlinkPlugins
+
+    class _SharedPlugins(StreamlinkPlugins):
+        """Looked through by many threads: one of Streamlink's own is loaded,
+        and put in, as the first link of its site is."""
+
+        def __init__(self):
+            super().__init__()
+
+            self._lock = threading.Lock()
+
+        def match_url(self, url):
+            with self._lock:
+                return super().match_url(url)
+
+    table = _SharedPlugins()
+
+    if users is not None:
+        table.update(users.plugins)
+
+    return table
+
+
+def is_user_plugin(plugin_class: type["Plugin"]) -> bool:
+    with _lock:
+        return _loaded is not None and plugin_class in _loaded[1].plugins.values()
+
+
+def failure_txt(name: str, error: BaseException) -> str:
+    """What went wrong in one of the user's plugins, and where in it."""
+
+    return f"{name}.py: {_error_txt(error)}"
 
 
 def user_plugins() -> UserPlugins:
@@ -131,10 +189,7 @@ def argument_defaults(plugin_class: type["Plugin"]) -> dict | None:
     """The options one of the user's plugins says it has, at their defaults, as
     Streamlink's command line gives them. None for a plugin of Streamlink's."""
 
-    with _lock:
-        is_users = _loaded is not None and plugin_class in _loaded[1].plugins.values()
-
-    if not is_users or not plugin_class.arguments:
+    if not is_user_plugin(plugin_class) or not plugin_class.arguments:
         return None
 
     return {
@@ -186,6 +241,10 @@ def _load(paths: list[Path]) -> UserPlugins:
             continue
 
         plugins[path.stem] = plugin
+
+        # Streamlink keeps its plugins to warnings: theirs say what they say, as
+        # far as the app's own log level lets them
+        logging.getLogger(plugin.__module__).setLevel(logging.root.level or 1)
 
     if plugins:
         _log.info(f"Streamlink plugins of the user's: {', '.join(plugins)}")

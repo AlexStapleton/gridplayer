@@ -15,10 +15,19 @@ from gridplayer.models.stream import (
 from gridplayer.settings import Settings
 from gridplayer.utils.network import configure_session
 from gridplayer.utils.network_errors import log_failure
-from gridplayer.utils.streamlink_plugins import add_user_plugins, argument_defaults
+from gridplayer.utils.streamlink_plugins import (
+    argument_defaults,
+    failure_txt,
+    is_user_plugin,
+    session_with_plugins,
+)
 from gridplayer.utils.url_resolve.resolver_base import ResolverBase
 from gridplayer.utils.url_resolve.site_cookies import cookies_of_session
-from gridplayer.utils.url_resolve.static import NoResolverPlugin, ResolverFailed
+from gridplayer.utils.url_resolve.static import (
+    BadURLException,
+    NoResolverPlugin,
+    ResolverFailed,
+)
 from gridplayer.utils.url_resolve.stream_detect import (
     is_hls_live_stream,
     is_http_live_stream,
@@ -76,10 +85,9 @@ class StreamlinkResolver(ResolverBase):
 
     @cached_property
     def _session(self) -> Streamlink:
-        session = Streamlink()
+        session = session_with_plugins()
 
         configure_session(session)
-        add_user_plugins(session)
 
         # carried on into every stream's session headers, so the proxy
         # fetches the stream the same way
@@ -108,6 +116,49 @@ class StreamlinkResolver(ResolverBase):
 
     @cached_property
     def _raw_streams(self):
+        if is_user_plugin(type(self._plugin)):
+            streams = self._streams_of_users_plugin()
+        else:
+            streams = self._streams_of_plugin()
+
+        self._log.debug(f"Streamlink - {len(streams)} stream(s) found")
+
+        streams.pop("best", None)
+        streams.pop("worst", None)
+
+        return streams
+
+    def _streams_of_users_plugin(self):
+        """Said of the plugin itself where it goes wrong: whoever wrote it, or
+        added it, is the one to do something about it."""
+
+        name = self._plugin.module
+
+        try:
+            given = self._plugin.streams(stream_types=[*self._stream_types, "*"])
+        except (Exception, SystemExit) as e:
+            self._log.warning(f"Plugin {name}.py failed", exc_info=True)
+            raise ResolverFailed from BadURLException(failure_txt(name, e))
+
+        streams = {
+            quality: stream
+            for quality, stream in given.items()
+            if stream.shortname() in self._stream_types
+        }
+
+        if not streams:
+            kinds = sorted({type(stream).__name__ for stream in given.values()})
+            said = (
+                f"{name}.py found only what can't be played: {', '.join(kinds)}"
+                if kinds
+                else f"{name}.py found no streams"
+            )
+            self._log.warning(said)
+            raise ResolverFailed from BadURLException(said)
+
+        return streams
+
+    def _streams_of_plugin(self):
         try:
             streams = self._plugin.streams(stream_types=self._stream_types)
         except PluginError as e:
@@ -117,11 +168,6 @@ class StreamlinkResolver(ResolverBase):
         if not streams:
             self._log.debug("Streamlink - no streams found")
             raise NoResolverPlugin
-
-        self._log.debug(f"Streamlink - {len(streams)} stream(s) found")
-
-        streams.pop("best", None)
-        streams.pop("worst", None)
 
         return streams
 
