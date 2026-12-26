@@ -322,9 +322,14 @@ class CookieStore:
 
         self._path.parent.mkdir(parents=True, exist_ok=True)
 
-        jar.save_path(tmp_path)
-
-        put_in_place(tmp_path, self._path)
+        try:
+            jar.save_path(tmp_path)
+            put_in_place(tmp_path, self._path)
+        except OSError:
+            # logins, not to be left lying about
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            raise
 
         # a write of our own is never missed, whatever the clock says
         self._jar = jar

@@ -86,13 +86,31 @@ class RotatingLog(RotatingFileHandler):
         return time.monotonic() >= self._retry_at and super().shouldRollover(record)
 
     def doRollover(self):
-        try:
+        if self._can_be_moved():
             super().doRollover()
-        except PermissionError:
-            self._retry_at = time.monotonic() + self.RETRY_S
+            return
 
-            if self.stream is None:
-                self.stream = self._open()
+        self._retry_at = time.monotonic() + self.RETRY_S
+
+    def _can_be_moved(self) -> bool:
+        """Tried before anything is: the older logs are moved first, the oldest
+        thrown away, and that would be for nothing."""
+
+        if self.stream is not None:
+            self.stream.close()
+            self.stream = None
+
+        aside = f"{self.baseFilename}.moving"
+
+        try:
+            self.rotate(self.baseFilename, aside)
+            self.rotate(aside, self.baseFilename)
+        except OSError:
+            return False
+        finally:
+            self.stream = self._open()
+
+        return True
 
 
 def config_log(

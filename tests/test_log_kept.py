@@ -50,6 +50,23 @@ def test_another_app_with_the_log_open_loses_no_line(tmp_path, monkeypatch):
     assert len(tries) == 1
 
 
+def test_older_logs_are_not_lost_to_a_try_that_fails(tmp_path, monkeypatch):
+    """Python throws the oldest away first, then finds the log in use."""
+
+    (tmp_path / "a.log.1").write_text("the one before", encoding="utf8")
+    log = RotatingLog(tmp_path / "a.log", maxBytes=50, backupCount=1, encoding="utf8")
+
+    def _in_use(*_args):
+        raise PermissionError(13, "The process cannot access the file")
+
+    monkeypatch.setattr(log, "rotate", _in_use)
+    for n in range(10):
+        log.emit(_record(f"line number {n}"))
+    log.close()
+
+    assert (tmp_path / "a.log.1").read_text(encoding="utf8") == "the one before"
+
+
 def test_put_away_as_ever_where_it_can_be(tmp_path):
     config_log(tmp_path / "a.log", logging.INFO, max_log_size=50, max_log_backups=1)
 

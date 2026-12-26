@@ -128,6 +128,9 @@ class TestHandingThemToYtDlp:
         with ytdl_cookies() as cookie_opts:
             _refresh_like_yt_dlp(cookie_opts, "refreshed")
 
+        # nor are the logins left lying about
+        assert [path.name for path in store._path.parent.glob("*.tmp")] == []
+
 
 class TestHandingThemToStreamlink:
     def test_a_session_gets_them(self, settings, store):
@@ -179,7 +182,7 @@ class TestEveryPlaceThatReachesOut:
         assert _values(_read_back(opened_with)) == {(".youtube.com", "SID"): "abc"}
 
     def test_the_streamlink_resolver(self, mocker, settings, store):
-        mocker.patch.object(resolver_streamlink, "Streamlink", _FakeSession)
+        mocker.patch.object(resolver_streamlink, "session_with_plugins", _FakeSession)
 
         session = resolver_streamlink.StreamlinkResolver("http://host/v")._session
 
