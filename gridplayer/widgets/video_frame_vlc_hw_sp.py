@@ -1,6 +1,6 @@
 from threading import Event
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QWidget
 
 from gridplayer.params import env
@@ -15,6 +15,8 @@ from gridplayer.params.static import (
 from gridplayer.settings import Settings
 from gridplayer.utils.glibc_malloc import give_back_freed_memory
 from gridplayer.utils.qt import MILLISECONDS, QABC, qt_connect
+from gridplayer.utils.video_errors import vlc_start_failed_txt
+from gridplayer.vlc_player.in_process import StartsInProcess
 from gridplayer.vlc_player.instance import InstanceVLC
 from gridplayer.vlc_player.player_base import VlcPlayerBase
 from gridplayer.vlc_player.static import Media, MediaInput
@@ -25,7 +27,9 @@ from gridplayer.widgets.video_frame_base import (
 )
 
 
-class PlayerProcessSingleVLCHWSP(QThread, VlcPlayerBase, metaclass=QABC):
+class PlayerProcessSingleVLCHWSP(
+    StartsInProcess, QThread, VlcPlayerBase, metaclass=QABC
+):
     is_picture_on_gpu = True
     is_gl_output = env.IS_LINUX
     is_placed_by_vlc = True
@@ -122,23 +126,8 @@ class PlayerProcessSingleVLCHWSP(QThread, VlcPlayerBase, metaclass=QABC):
         self._time_checks.emit()
 
     def run(self):
-        # No VLC log on Windows. Each message VLC logs comes through a Python
-        # callback and needs the GIL, on the thread that owns the window VLC
-        # draws in too. The GUI thread keeps the GIL through Qt calls such as
-        # raise(), which Windows makes wait for that thread: both then wait
-        # for good. Multi-process VLC has a GIL of its own.
-        self._instance = InstanceVLC(0, self.vlc_options, is_logged=not env.IS_WINDOWS)
-
-        self._instance.set_log_level_vlc(Settings().get("logging/log_level_vlc"))
-        self._instance.init_instance()
-
-        self.instance = self._instance.vlc_instance
-
-        self.init_player()
-
-        self._log.debug("Player initialized")
-
-        self._instance_ready_event.set()
+        if not self._is_started(self._start_vlc):
+            return
 
         # until cleanup() quits it
         self.exec()
@@ -158,6 +147,23 @@ class PlayerProcessSingleVLCHWSP(QThread, VlcPlayerBase, metaclass=QABC):
         give_back_freed_memory()
 
         self._log.debug("Terminating player thread")
+
+    def _start_vlc(self):
+        # No VLC log on Windows. Each message VLC logs comes through a Python
+        # callback and needs the GIL, on the thread that owns the window VLC
+        # draws in too. The GUI thread keeps the GIL through Qt calls such as
+        # raise(), which Windows makes wait for that thread: both then wait
+        # for good. Multi-process VLC has a GIL of its own.
+        self._instance = InstanceVLC(0, self.vlc_options, is_logged=not env.IS_WINDOWS)
+
+        self._instance.set_log_level_vlc(Settings().get("logging/log_level_vlc"))
+        self._instance.init_instance()
+
+        self.instance = self._instance.vlc_instance
+
+        self.init_player()
+
+        self._log.debug("Player initialized")
 
     def init_player(self):
         super().init_player()
@@ -315,7 +321,14 @@ class VideoDriverVLCHWSP(VideoDriverBase):
         self.player.wait()
 
     def load_video(self, media_input: MediaInput):
+        if self.player.is_start_failed:
+            QTimer.singleShot(0, self._tell_start_failed)
+            return
+
         self.cmd_load_video.emit(media_input)
+
+    def _tell_start_failed(self):
+        self.error.emit(vlc_start_failed_txt(), ())
 
     def snapshot(self):
         self.cmd_snapshot.emit()

@@ -14,6 +14,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from gridplayer.multiprocess.instance_process import (
+    START_FAILED_EXIT_CODE,
+    InstanceProcess,
+)
 from gridplayer.multiprocess.process_manager import (
     ProcessManager,
     describe_exit_code,
@@ -227,6 +231,29 @@ def driver():
     driver = _Driver()
     yield driver
     driver.cmd_loop_terminate()
+
+
+def test_a_process_that_never_started_is_said_to_be_vlcs(driver):
+    errors = []
+    driver.error.connect(lambda error, _lines: errors.append(error))
+
+    driver.process_crashed(START_FAILED_EXIT_CODE)
+
+    assert errors == ["VLC couldn't start. Check the VLC options in Settings."]
+
+
+def test_a_process_whose_vlc_does_not_start_ends_alone():
+    """Not with the app: only the videos given to it are told."""
+
+    process = MagicMock()
+    process.init_instance.side_effect = RuntimeError("VLC failed to initialize")
+
+    with pytest.raises(SystemExit) as raised:
+        InstanceProcess.process_body(process)
+
+    assert raised.value.code == START_FAILED_EXIT_CODE
+    process.crash.assert_not_called()
+    process.cmd_loop_run.assert_not_called()
 
 
 def test_a_driver_reports_its_process_dying_as_a_video_error(driver):

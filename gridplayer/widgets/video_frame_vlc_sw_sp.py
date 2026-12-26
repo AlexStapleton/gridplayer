@@ -12,7 +12,9 @@ from gridplayer.params.static import (
 from gridplayer.settings import Settings
 from gridplayer.utils.glibc_malloc import give_back_freed_memory
 from gridplayer.utils.qt import MILLISECONDS, QABC, qt_connect
+from gridplayer.utils.video_errors import vlc_start_failed_txt
 from gridplayer.vlc_player.image_decoder import ImageDecoder
+from gridplayer.vlc_player.in_process import StartsInProcess
 from gridplayer.vlc_player.instance import InstanceVLC
 from gridplayer.vlc_player.player_base import (
     VlcPlayerBase,
@@ -25,7 +27,9 @@ from gridplayer.widgets.video_frame_base import VideoFrameBase
 from gridplayer.widgets.video_surface_sw import PaintedVideoFrame
 
 
-class PlayerProcessSingleVLCSWSP(QThread, VlcPlayerBase, metaclass=QABC):
+class PlayerProcessSingleVLCSWSP(
+    StartsInProcess, QThread, VlcPlayerBase, metaclass=QABC
+):
     playback_status_changed = pyqtSignal(bool)
     time_changed = pyqtSignal(MILLISECONDS)
     error_signal = pyqtSignal(str, tuple)
@@ -124,19 +128,8 @@ class PlayerProcessSingleVLCSWSP(QThread, VlcPlayerBase, metaclass=QABC):
         self._time_checks.emit()
 
     def run(self):
-        options = [*self.vlc_options, "--vout=vdummy"]
-        self._instance = InstanceVLC(0, options)
-
-        self._instance.set_log_level_vlc(Settings().get("logging/log_level_vlc"))
-        self._instance.init_instance()
-
-        self.instance = self._instance.vlc_instance
-
-        self.init_player()
-
-        self._log.debug("Player initialized")
-
-        self._instance_ready_event.set()
+        if not self._is_started(self._start_vlc):
+            return
 
         # until cleanup() quits it
         self.exec()
@@ -157,6 +150,19 @@ class PlayerProcessSingleVLCSWSP(QThread, VlcPlayerBase, metaclass=QABC):
         give_back_freed_memory()
 
         self._log.debug("Terminating player thread")
+
+    def _start_vlc(self):
+        options = [*self.vlc_options, "--vout=vdummy"]
+        self._instance = InstanceVLC(0, options)
+
+        self._instance.set_log_level_vlc(Settings().get("logging/log_level_vlc"))
+        self._instance.init_instance()
+
+        self.instance = self._instance.vlc_instance
+
+        self.init_player()
+
+        self._log.debug("Player initialized")
 
     def init_player(self):
         super().init_player()
@@ -388,7 +394,14 @@ class VideoDriverVLCSWSP(VideoDriverBase):
             shared.close()
 
     def load_video(self, media_input: MediaInput):
+        if self.player.is_start_failed:
+            QTimer.singleShot(0, self._tell_start_failed)
+            return
+
         self.cmd_load_video.emit(media_input)
+
+    def _tell_start_failed(self):
+        self.error.emit(vlc_start_failed_txt(), ())
 
     def snapshot(self):
         self.cmd_snapshot.emit()
