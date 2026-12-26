@@ -80,7 +80,8 @@ def resolve_url(
     renew URLs that have expired, where there is no Qt object to report to.
 
     Where a resolver took the link for its own and none could read it,
-    raises what that one ran into.
+    raises what that one ran into. That is anything at all: what goes wrong
+    in a site's plugin, for one, is no reason not to ask the next resolver.
 
     A .strm file is resolved as the link in it, read again: the library
     may have put another in it since.
@@ -106,6 +107,15 @@ def resolve_url(
             failure = failure or e.__cause__
         except NoResolverPlugin:
             pass
+        except (StreamOfflineError, PlaylistURLError, ReadingStopped):
+            # an answer rather than a failure
+            raise
+        except BadURLException as e:
+            _log.debug(f"{resolver.__name__}: {e}")
+            failure = failure or e
+        except Exception as e:
+            log_failure(_log, f"{resolver.__name__} failed", e, logging.WARNING)
+            failure = failure or e
 
     if failure is not None:
         raise failure
