@@ -1006,6 +1006,10 @@ class VideoBlocksManager(ManagerBase):
     def _emit_video_count(self):
         self.video_count_changed.emit(len(self._ctx.video_blocks))
 
+        # one closed while playing says nothing of having stopped, and the
+        # screen would be kept on for it
+        self.playing_count_change()
+
     def add_videos(self, videos):
         videos = list(videos)
         added = [self._add_video_block(v) for v in videos]

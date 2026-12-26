@@ -38,6 +38,7 @@ class _StubBlock:
         self.id = name
         self.video_id = name
         self.video_params = MagicMock()
+        self.is_meant_to_play = False
 
     def hide(self):
         self._events.append(("hide", self.id))
@@ -162,6 +163,23 @@ def test_remove_videos_starts_every_player_before_closing_any(blocks_manager):
         ("close", "a"),
         ("close", "b"),
     ]
+
+
+def test_how_many_play_is_said_as_one_that_does_is_closed(blocks_manager):
+    """Closed while playing, it never says it stopped: the screen was kept on
+    for as long as the app ran."""
+
+    manager, with_blocks = blocks_manager
+    with_blocks("a", "b")
+    for block in manager._ctx.video_blocks:
+        block.is_meant_to_play = True
+
+    playing = []
+    manager.playings_videos_count_changed.connect(playing.append)
+
+    manager.close_all()
+
+    assert playing[-1] == 0
 
 
 def test_reload_keeps_the_cells_until_new_ones_take_their_places(blocks_manager):
