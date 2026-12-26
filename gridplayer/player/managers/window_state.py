@@ -60,6 +60,7 @@ class WindowStateManager(ManagerBase):
         self._is_quitting = False
         # asked about unsaved changes already, as the session was ending
         self._is_save_settled = False
+        self._settled_state = None
 
         self._quit_watcher = None
 
@@ -149,6 +150,14 @@ class WindowStateManager(ManagerBase):
             self._ctx.commands.show_tray_note()
             return True
 
+        if (
+            self._is_save_settled
+            and self._ctx.commands.playlist_state() != self._settled_state
+        ):
+            # changed since it was asked about: whatever was ending the session
+            # was called off, and nothing told us
+            self._is_save_settled = False
+
         # Ask about unsaved changes while the window is still up, then take it
         # off screen before closing the playlist: closing it releases the video
         # players, and a hardware video output takes a moment to let go, which
@@ -196,6 +205,7 @@ class WindowStateManager(ManagerBase):
                 return
 
             self._is_save_settled = True
+            self._settled_state = self._ctx.commands.playlist_state()
 
         self._ctx.commands.remember_last_playlist()
 

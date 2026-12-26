@@ -73,6 +73,7 @@ class Player:
         self.notes = 0
         self.decoding = []
         self.save_answer = True
+        self.playlist_state = "as it was"
 
         monkeypatch.setattr(window_state_module, "force_terminate", self._terminate)
         monkeypatch.setattr(
@@ -90,6 +91,7 @@ class Player:
             is_video_decoding_stopped=False,
             commands=SimpleNamespace(
                 check_playlist_save=lambda: self.save_answer,
+                playlist_state=lambda: self.playlist_state,
                 remember_last_playlist=lambda: None,
                 force_close_playlist=lambda: None,
                 show_tray_note=self._note,
@@ -308,6 +310,18 @@ class TestWindowsShuttingDown:
 
         assert player.terminated == 0
         assert player.is_in_tray
+
+    def test_what_changed_since_is_asked_about_again(self, player):
+        """Called off with the player in front all along, nothing said so."""
+
+        player.manager._on_session_ending(_Session())
+
+        player.playlist_state = "changed"
+        player.save_answer = False
+        player.window.close()
+
+        assert player.terminated == 0
+        assert player.window.isVisible()
 
     def test_with_no_asking_it_only_quits(self, player):
         player.manager._on_session_ending(_Session(can_ask=False))
