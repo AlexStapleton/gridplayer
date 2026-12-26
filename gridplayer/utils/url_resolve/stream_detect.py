@@ -43,10 +43,14 @@ def is_hls_live_stream(
     url: str,
     session: Streamlink | None = None,
     session_headers: dict[str, str] | None = None,
+    stream_headers: dict[str, str] | None = None,
 ) -> bool:
+    """stream_headers are the stream's own, sent over those of the session,
+    whoever brought it."""
+
     session = _session_for(session, session_headers)
 
-    http_stream = HTTPStream(session, url, buffered=False)
+    http_stream = HTTPStream(session, url, buffered=False, headers=stream_headers)
     with contextlib.closing(http_stream.open()) as stream:
         lines = (line.decode("utf-8") for line in stream)
 
@@ -109,13 +113,19 @@ def is_http_live_stream(
     url: str,
     session: Streamlink | None = None,
     session_headers: dict[str, str] | None = None,
+    stream_headers: dict[str, str] | None = None,
 ) -> bool:
-    """if there is a content-length header, it not a stream"""
+    """if there is a content-length header, it not a stream
+
+    stream_headers as in is_hls_live_stream.
+    """
 
     session = _session_for(session, session_headers)
 
     # not using HEAD because some servers will return bad code
-    with session.http.request("GET", url, stream=True) as response:
+    with session.http.request(
+        "GET", url, stream=True, headers=stream_headers
+    ) as response:
         if "text/html" in response.headers.get("Content-Type", ""):
             raise BadURLException(f"URL returned html page {url}")
         size = int(response.headers.get("Content-Length", 0))

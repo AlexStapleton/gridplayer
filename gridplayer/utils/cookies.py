@@ -227,13 +227,18 @@ class CookieStore:
 
             return jar.dump()
 
-    def merge(self, dumped: str) -> int:
+    def merge(self, dumped: str, given: str | None = None) -> int:
         """Take new values for cookies already held here, and nothing else.
 
         yt-dlp hands back the whole jar it was given, so a plain merge would
         restore a domain that was deleted while a resolve was in flight, and
         would let any host it followed on the way deposit cookies of its own
         in a file full of logins. Only what is already here gets refreshed.
+
+        given is what it was handed to begin with. A cookie it left as it
+        was is not news, and one changed here since, by a login read from the
+        browser again or another resolve, is newer than what it worked from:
+        both are left alone.
 
         Returns how many cookies changed.
         """
@@ -243,13 +248,27 @@ class CookieStore:
         if not incoming:
             return 0
 
+        before = (
+            None
+            if given is None
+            else {_cookie_key(c): _cookie_state(c) for c in _cookies_from_dump(given)}
+        )
+
         with self._lock:
             jar = self.jar
 
             if jar is None:
                 return 0
 
-            refreshed = [cookie for cookie in jar if _refresh_cookie(cookie, incoming)]
+            refreshed = [
+                cookie
+                for cookie in jar
+                if (
+                    before is None
+                    or before.get(_cookie_key(cookie)) == _cookie_state(cookie)
+                )
+                and _refresh_cookie(cookie, incoming)
+            ]
 
             if not refreshed:
                 return 0
@@ -442,7 +461,8 @@ def ytdl_cookies():
         yield {}
         return
 
-    buffer = RewindingBuffer(cookie_store().dump())
+    given = cookie_store().dump()
+    buffer = RewindingBuffer(given)
 
     try:
         yield {"cookiefile": buffer}
@@ -450,7 +470,7 @@ def ytdl_cookies():
         handed_back = buffer.getvalue()
 
         if Settings().get("cookies/allow_update"):
-            cookie_store().merge(handed_back)
+            cookie_store().merge(handed_back, given=given)
 
         if _has_youtube_login(jar) and not _has_youtube_login(
             _cookies_from_dump(handed_back)
@@ -724,7 +744,7 @@ def _refresh_cookie(cookie, incoming: dict) -> bool:
     if fresh is None:
         return False
 
-    if (fresh.value, fresh.expires) == (cookie.value, cookie.expires):
+    if _cookie_state(fresh) == _cookie_state(cookie):
         return False
 
     cookie.value = fresh.value
@@ -916,6 +936,10 @@ def _true_or_false(flag) -> str:
 
 def _cookie_key(cookie) -> tuple:
     return cookie.domain, cookie.path, cookie.name
+
+
+def _cookie_state(cookie) -> tuple:
+    return cookie.value, cookie.expires
 
 
 def _domains(cookies) -> set:

@@ -698,6 +698,21 @@ def test_load_playlist_file_accepts_empty_template(tmp_path, mocker):
     assert manager._saved_playlist_path == path
 
 
+def test_a_playlist_file_that_cannot_be_read_is_said(tmp_path, mocker):
+    manager, _parent = _make_manager()
+    mocker.patch.object(Playlist, "read", side_effect=PermissionError("denied"))
+    load = mocker.patch.object(manager, "load_playlist")
+
+    errors = []
+    manager.error.connect(errors.append)
+
+    manager.load_playlist_file(tmp_path / "mine.gpls")
+
+    assert len(errors) == 1
+    assert "mine.gpls" in errors[0]
+    load.assert_not_called()
+
+
 def test_load_playlist_file_accepts_header_only_empty_playlist(tmp_path, mocker):
     manager, _parent = _make_manager()
     mocker.patch.object(manager, "load_playlist", return_value=True)

@@ -112,6 +112,13 @@ class TestHandingThemToYtDlp:
 
         assert _values(store.jar) == {(".youtube.com", "SID"): "refreshed"}
 
+    def test_a_login_renewed_meanwhile_is_kept(self, settings, store):
+        with ytdl_cookies() as cookie_opts:
+            _store(store, ".youtube.com", "SID", "renewed")
+            _refresh_like_yt_dlp(cookie_opts, "abc")
+
+        assert _values(store.jar) == {(".youtube.com", "SID"): "renewed"}
+
 
 class TestHandingThemToStreamlink:
     def test_a_session_gets_them(self, settings, store):

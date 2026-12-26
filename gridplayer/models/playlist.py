@@ -53,6 +53,7 @@ from gridplayer.params.static import (
 )
 from gridplayer.settings import Settings
 from gridplayer.utils.list_refresh import linked_items, uri_key
+from gridplayer.utils.safe_write import write_safely
 
 logger = logging.getLogger(__name__)
 
@@ -297,9 +298,11 @@ class Playlist(BaseModel):
         return cls._parse_legacy(text, base_dir)
 
     def save(self, filename: Path) -> None:
-        Path(filename).write_text(
-            self.dumps(base_dir=_playlist_base_dir(filename)), encoding="utf-8"
-        )
+        text = self.dumps(base_dir=_playlist_base_dir(filename))
+
+        # a file name that isn't UTF-8, as Linux allows, has characters UTF-8
+        # can't hold: written as JSON's own escapes, they're read back the same
+        write_safely(Path(filename), text.encode("utf-8", "backslashreplace"))
 
     def dumps(self, base_dir: Path | None = None) -> str:
         relative = base_dir is not None and self._effective_flag(
