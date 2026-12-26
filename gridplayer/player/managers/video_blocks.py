@@ -138,6 +138,16 @@ def _start_cleanup(video_blocks) -> None:
         video_block.cleanup_start()
 
 
+def _unlink(links) -> None:
+    """A cell no longer told what all are: PyQt keeps something of its own for
+    each signal connected to it, long after the cell is gone."""
+
+    for signal, slot in links:
+        signal.disconnect(slot)
+
+    links.clear()
+
+
 class VideoBlocksManager(ManagerBase):
     video_count_changed = pyqtSignal(int)
     # the videos taken out of the grid, at once, in a batch too
@@ -1115,6 +1125,9 @@ class VideoBlocksManager(ManagerBase):
             (vb.sync_view_single, partial(self.sync_view_single, vb)),
             (vb.sync_rate, partial(self.sync_rate, vb)),
             (vb.time_change, partial(self.follow_clock, vb)),
+        )
+
+        links = [
             (self.set_pause, vb.set_pause),
             (self.all_stop_playback, vb.stop_playback),
             (self.all_seek_shift_percent, vb.seek_shift_percent),
@@ -1183,7 +1196,9 @@ class VideoBlocksManager(ManagerBase):
             (self.set_drag_ui, vb.set_drag_ui),
             (self.set_layout_drag, vb.set_layout_drag),
             (self.close_all_signal, vb.close_silently),
-        )
+        ]
+        qt_connect(*links)
+        vb.closing.connect(partial(_unlink, links))
 
         vb.set_video(video)
 

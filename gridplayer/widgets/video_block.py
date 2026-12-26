@@ -625,6 +625,7 @@ class VideoBlock(QWidget):
         self.url_resolver.unplayable.disconnect()
 
         self.url_resolver.cleanup()
+        self.url_resolver.deleteLater()
 
         self.url_resolver = self.init_url_resolver()
 
