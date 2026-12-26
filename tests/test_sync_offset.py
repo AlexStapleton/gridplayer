@@ -240,6 +240,16 @@ class TestHeld:
 
         assert follower.sync.is_held is is_held
 
+    @pytest.mark.parametrize("length_ms", [250, 300, 400, 500, 1000])
+    def test_a_short_clip_is_let_go_as_the_clock_starts_over(self, length_ms):
+        follower = Cell(0, length_ms=length_ms)
+        follower.sync.go_to(length_ms + 100)
+        assert follower.sync.is_held
+
+        follower.sync.follow_clock(Cell(0), 0)
+
+        assert not follower.sync.is_held
+
     def test_loading_again_it_follows_no_clock(self):
         follower = Cell(0, length_ms=5_000)
         follower.sync.go_to(9_000)
