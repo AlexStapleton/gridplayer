@@ -11,7 +11,7 @@ from types import MappingProxyType
 from urllib.parse import parse_qs, urljoin, urlparse
 
 from yt_dlp import DownloadError, YoutubeDL
-from yt_dlp.utils import UnsupportedError, float_or_none
+from yt_dlp.utils import UnsupportedError, UserNotLive, float_or_none
 
 from gridplayer.models.chapter import Chapter
 from gridplayer.models.media_list import ItemDetails
@@ -267,7 +267,9 @@ class YoutubeDLResolver(ResolverBase):
                 if e.exc_info[0] is UnsupportedError:
                     raise NoResolverPlugin
 
-                if "offline" in str(e):
+                # its own error for it says "not currently live"; some sites
+                # raise a plain one instead
+                if e.exc_info[0] is UserNotLive or "offline" in str(e):
                     raise StreamOfflineError
 
                 # yt-dlp has logged the error itself, as one line
