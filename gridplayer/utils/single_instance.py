@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import stat
@@ -9,8 +10,23 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 from gridplayer.params import env
 
+
+def _windows_pipe_name() -> str:
+    """A pipe's name is the whole machine's: one for each user, and for each
+    of a user's sessions, as a window in another can't be seen."""
+
+    import ctypes
+
+    user = hashlib.sha256(str(Path.home()).lower().encode("utf-8", "replace"))
+
+    session = ctypes.c_uint32(0)
+    ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+
+    return rf"\\.\pipe\gridplayer-fileopen-{user.hexdigest()[:16]}-{session.value}"
+
+
 if env.IS_WINDOWS:
-    S_NAME, S_TYPE = r"\\.\pipe\gridplayer-fileopen", "AF_PIPE"
+    S_NAME, S_TYPE = _windows_pipe_name(), "AF_PIPE"
 elif env.IS_FLATPAK:
     S_NAME, S_TYPE = (
         str(env.FLATPAK_RUNTIME_DIR / "gridplayer-fileopen.socket"),
@@ -100,7 +116,8 @@ class Listener(QObject):
             with client:
                 try:
                     input_data = client.recv()
-                except EOFError:
+                except (EOFError, OSError):
+                    # gone before it said anything, or halfway through
                     continue
 
             if input_data is None:
@@ -173,7 +190,12 @@ def is_delegated_to_primary(argv):
 
     try:
         _send_data(argv[1:])
-    except (FileNotFoundError, ConnectionRefusedError):
+    except OSError as e:
+        # gone meanwhile, not answering, or not ours to talk to, such as one
+        # run as administrator: this one starts on its own then
+        logging.getLogger(__name__).warning(
+            f"Couldn't reach the running instance, starting another: {e}"
+        )
         return False
 
     return True
