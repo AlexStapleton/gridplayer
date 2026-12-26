@@ -2,9 +2,16 @@
 so when it's missing: the scripts are read, as only Windows can run them."""
 
 import re
+import sys
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+
+sys.path.insert(0, str(SCRIPTS / "windows"))
+
+import generate_file_associations as associations  # noqa: E402
+
+sys.path.remove(str(SCRIPTS / "windows"))
 
 
 def _read(*path):
@@ -26,3 +33,26 @@ def test_the_installer_replaces_files_of_the_same_version():
     (files,) = _section("Files")
 
     assert "ignoreversion" in files
+
+
+def test_a_playlists_icon_is_where_the_package_has_it():
+    block = associations.generate_ext_block(
+        "gpls", "Playlist", is_multiselect=False, is_new_ext=True
+    )
+
+    assert "os.path.join(BUILD_DIR, \"mime.ico\"), '.')" in _read(
+        "pyinstaller", "pyinstaller_win.spec"
+    )
+    assert r'ValueData: "{app}\_internal\mime.ico"' in block
+
+
+def test_default_apps_is_pointed_at_what_the_app_opens():
+    client = associations.generate_client_block()
+    capabilities = r"Software\Clients\Media\GridPlayer\Capabilities"
+
+    registered = next(
+        line for line in client.splitlines() if "RegisteredApplications" in line
+    )
+
+    assert f'ValueData: "{capabilities}"' in registered
+    assert f'Subkey: "{capabilities}"' in client

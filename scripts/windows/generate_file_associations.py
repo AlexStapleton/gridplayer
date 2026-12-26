@@ -69,7 +69,8 @@ EXT_TEMPLATE = (
         "Root: HKA;"
         r' Subkey: "Software\Classes\{APP_NAME}.{APP_EXT}\DefaultIcon";'
         ' ValueType: string; ValueName: "";'
-        r' ValueData: "{{app}}\lib\mime.ico"'  # change this in the future
+        # where PyInstaller puts it, see add_data in pyinstaller_win.spec
+        r' ValueData: "{{app}}\_internal\mime.ico"'
     ),
     (
         "Root: HKA;"
@@ -96,7 +97,8 @@ MEDIA_CLIENT = (
         "Root: HKA;"
         r' Subkey: "Software\RegisteredApplications";'
         ' ValueType: string; ValueName: "{APP_NAME}";'
-        r' ValueData: "Software\Clients\Media\{APP_NAME}"; Flags: uninsdeletevalue'
+        r' ValueData: "Software\Clients\Media\{APP_NAME}\Capabilities";'
+        " Flags: uninsdeletevalue"
     ),
     (
         "Root: HKA;"
