@@ -23,19 +23,21 @@ Timings were taken on a busy 4-core Linux container. They compare with each othe
 | B2 | The check whether Streamlink knows a link ignores the proxy | `resolver_streamlink.py` `is_able_to_handle` | run | Small | fixed |
 | B3 | One resolver going wrong keeps the next from being asked | `url_resolve.py` `resolve_url` | run | Small | fixed |
 | B4 | Old cookies written over a login just renewed | `cookies.py` `merge` | run | Small | fixed |
-| B5 | A stream's own headers and cookies are dropped | `resolver_streamlink.py`, `resolver_yt_dlp.py` | run | Small, medium | partly |
-| B6 | A VLC process keeps every player it ever had | `instance_process.py:165` | read | Small | open |
-| B7 | VLC Hardware's one-load-at-a-time guard fails after a close (Linux) | `video_frame_vlc_hw.py:76-99` | read | Small | open |
-| B8 | No start on Linux without `XDG_RUNTIME_DIR` | `single_instance.py:14-28` | run | Small | open |
-| B9 | Recent lists out of order past 10 entries | `settings.py:724` | run | Small | open |
-| B10 | The List window jumps back and drops a rename | `dialogs/media_list.py:2091` | read | Medium | open |
-| B11 | Closed cells leave signal connections behind | `managers/video_blocks.py:1060-1188` | read | Small | open |
-| B12 | Resolvers and proxy entries pile up with reloads | `video_block.py:619`, `stream_proxy/server.py:86` | read | Small, medium | open |
+| B5 | A stream's own headers and cookies are dropped | `resolver_streamlink.py`, `resolver_yt_dlp.py` | run | Small, medium | fixed (PR 5) |
+| B6 | A VLC process keeps every player it ever had | `instance_process.py:165` | read | Small | fixed (PR 5) |
+| B7 | VLC Hardware's one-load-at-a-time guard fails after a close (Linux) | `video_frame_vlc_hw.py:76-99` | read | Small | fixed (PR 5) |
+| B8 | No start on Linux without `XDG_RUNTIME_DIR` | `single_instance.py:14-28` | run | Small | fixed (PR 5) |
+| B9 | Recent lists out of order past 10 entries | `settings.py:724` | run | Small | fixed (PR 5) |
+| B10 | The List window jumps back and drops a rename | `dialogs/media_list.py:2091` | read | Medium | fixed (PR 5) |
+| B11 | Closed cells leave signal connections behind | `managers/video_blocks.py:1060-1188` | read | Small | fixed (PR 5) |
+| B12 | Resolvers and proxy entries pile up with reloads | `video_block.py:619`, `stream_proxy/server.py:86` | read | Small, medium | fixed (PR 5) |
 | B13 | A Streamlink stream shows its link for a title | `resolver_streamlink.py` `title` | run | Small | fixed (PR 1) |
 | B14 | An offline Twitch channel says "Couldn't find the video" | `resolver_yt_dlp.py` | run | Small | fixed (PR 1) |
 | B15 | A playlist that can't be read closes the app | `managers/playlist.py` `load_playlist_file` | read | Small | fixed |
-| B16 | Playlists of plain text with non-ASCII names get wrong addresses | `stream_proxy/wrappers.py:260` | reported | Small | open |
-| B17 | New settings can reach a proxy session a moment late | `stream_proxy/session.py` `_sync_settings` | reported | Small | open |
+| B16 | Playlists of plain text with non-ASCII names get wrong addresses | `stream_proxy/wrappers.py:260` | reported | Small | fixed (PR 5) |
+| B17 | New settings can reach a proxy session a moment late | `stream_proxy/session.py` `_sync_settings` | reported | Small | fixed (PR 5) |
+| B18 | A synced video held at its end is let go again at once | `video_block_sync.py` `follow_clock` | run | Small | fixed (PR 5) |
+| B19 | The menu raises where the clipboard can't be read | `utils/files.py` | run | Small | fixed (PR 5) |
 
 **B1.** `write_text` emptied the file before the new text was written, or even encoded. A name that isn't UTF-8 (Linux,
 old zips) raised a `UnicodeEncodeError`, which nothing caught: the playlist was left at 0 bytes and the app closed. A
@@ -86,21 +88,21 @@ by age: a paused video can ask for a segment hours later.
 
 | # | What | Where | Checked | Size | Status |
 | --- | --- | --- | --- | --- | --- |
-| S1 | Software VLC copies the frames of cells nobody sees | `video_frame_vlc_sw.py`, `_sw_sp.py` | read | Small to medium | open |
+| S1 | Software VLC copies the frames of cells nobody sees | `video_frame_vlc_sw.py`, `_sw_sp.py` | read | Small to medium | done (PR 5) |
 | S2 | The overlay is painted with every frame on painted outputs | `video_overlay.py` | reported | Medium | open |
-| S3 | Building a long DASH playlist takes quadratic time | `stream_proxy/wrappers.py:629` | read | Small | open |
-| S4 | Every `Streamlink()` loads the plugin table | several, see below | reported | Small, medium | open |
-| S5 | The List window checks every file as it opens | `dialogs/media_list.py:2315` | reported | Medium | open |
-| S6 | Dragging, or the menu with files copied, checks every file | `utils/files.py:113-150` | read | Small | open |
-| S7 | Next, Previous and Random work out sort keys twice | `utils/next_file.py:249-292` | read | Small | open |
-| S8 | Random on a list whose files are gone tries all of them | `utils/next_file.py:519` | read | Small | open |
-| S9 | The seek bar and time repaint when nothing changed | `video_overlay_elements.py:778, 1794` | read | Small | open |
-| S10 | Which controls fit is worked out 2-3 times a change | `video_overlay.py` `_fit_controls` | reported | Small | open |
-| S11 | yt-dlp's "do you take this link?" always says yes | `resolver_yt_dlp.py:203` | read | Small | open |
-| S12 | The right-click menu is built whole each time | `managers/menu.py:69-150` | guess | Small, medium | open |
-| S13 | No limit on links resolved at once, 10 connections a host | `url_resolve.py:245`, `stream_proxy/session.py` | guess | Medium | open |
-| S14 | Software VLC's frame copy holds the GIL | `vlc_player/rgb_buffer.py` | guess | Small | open |
-| S15 | A long live window has every address rewritten, 16 kept | `stream_proxy/wrappers.py` | reported | Small | open |
+| S3 | Building a long DASH playlist takes quadratic time | `stream_proxy/wrappers.py:629` | read | Small | done (PR 5) |
+| S4 | Every `Streamlink()` loads the plugin table | several, see below | reported | Small, medium | partly (PR 5) |
+| S5 | The List window checks every file as it opens | `dialogs/media_list.py:2315` | reported | Medium | done (PR 5) |
+| S6 | Dragging, or the menu with files copied, checks every file | `utils/files.py:113-150` | read | Small | done (PR 5) |
+| S7 | Next, Previous and Random work out sort keys twice | `utils/next_file.py:249-292` | read | Small | done (PR 5) |
+| S8 | Random on a list whose files are gone tries all of them | `utils/next_file.py:519` | read | Small | done (PR 5) |
+| S9 | The seek bar and time repaint when nothing changed | `video_overlay_elements.py:778, 1794` | read | Small | done (PR 5) |
+| S10 | Which controls fit is worked out 2-3 times a change | `video_overlay.py` `_fit_controls` | reported | Small | done (PR 5) |
+| S11 | yt-dlp's "do you take this link?" always says yes | `resolver_yt_dlp.py:203` | read | Small | done (PR 5) |
+| S12 | The right-click menu is built whole each time | `managers/menu.py:69-150` | guess | Small, medium | done (PR 5) |
+| S13 | No limit on links resolved at once, 10 connections a host | `url_resolve.py:245`, `stream_proxy/session.py` | guess | Medium | measured, left |
+| S14 | Software VLC's frame copy holds the GIL | `vlc_player/rgb_buffer.py` | guess | Small | measured, left |
+| S15 | A long live window has every address rewritten, 16 kept | `stream_proxy/wrappers.py` | reported | Small | done (PR 5) |
 
 - **S1.** Single Mode over 16 cells of 1080p30 that play on: about 3.7 GB/s copied for nothing, by arithmetic. MPV
   already skips them (`_is_on_show`); `update_on_show` does nothing for VLC. `_schedule_show`, `_show_frame` and
@@ -122,6 +124,34 @@ by age: a paused video can ask for a segment hours later.
 - **S11.** `GenericIE` takes anything. Warm the patterns up once under the lock, then say yes. Don't just take it out:
   the lock keeps many threads from compiling them at once.
 
+### What came of it
+
+Before and after, on the same busy container (2026-12-26):
+
+| What | Before | After |
+| --- | --- | --- |
+| B6: handles a VLC process gained over 10 videos | 20 | 0 |
+| B11: memory left by each closed cell, stand-in widgets | 51 KB | 3 KB |
+| B12: what the proxy keeps with every stream closed | all of it | nothing |
+| S1: frames a second copied, one of 4 cells shown big | 100 | 25 |
+| S1: the same, window minimized | 100 | 0 |
+| S5: List window with 20,000 missing files, to open | 0.45 s | 0.17 s |
+| S5: its longest stall after | 879 ms | 10 ms |
+| S7: one step in a folder of 5,000 files | 81 ms | 22 ms |
+| S8: Random on 5,000 files that are gone | 233 ms | 4 ms |
+| S12: the menu made, 94 submenus | 79 ms | 49 ms |
+
+**Measured and left alone:**
+
+- **S13.** 32 threads asking one host for 320 segments made 22 connections: the pool of 10 serves them well enough. A
+  limit on links resolved at once is still a guess, and one that hangs would hold the others up.
+- **S14.** `memmove` would let other threads run during a copy, but not the interface's own, which makes it. It also has
+  to hold the shared memory open, which can keep it from being closed. S1 took away most of the copies.
+
+**Still open:** S2 (the overlay painted with every frame, on painted outputs only: not Windows' default), S4's one table
+of plugins for all, S8's lack of a limit (each missing file is still looked for once), and on Windows: an installed and a
+portable copy share the pipe, VLC options aren't checked as they are typed, and uninstalling leaves the user's data.
+
 ## Small things
 
 - `YOUTUBE_MATCH` in `url_resolve/static.py:10` isn't used.
@@ -130,8 +160,8 @@ by age: a paused video can ask for a segment hours later.
 - `dialogs/media_list.py` is 4,466 lines: model, delegate, view, thumbnails, lookups, menus, export. Best split with B10.
 - `dialogs/playlist_lists.py` takes `export_m3u` from the List window's module.
 - Animated pictures go on ticking while hidden: about 3% of a core for 16 of them when shown.
-- Two tests in `test_process_crash.py` fail now and then on a busy machine (3 runs of 15 under load, on `0d39520`): they
-  start a real process that can end before the test is ready for it.
+- Tests in `test_process_crash.py` failed now and then on a busy machine (3 runs of 15 under load, on `0d39520`): their
+  process could end before the test was ready for it. It is told when to now: 0 of 20. Fixed (PR 5).
 - With the proxy mode on System, the environment's proxy wins over anything set on the session, as `requests` has it.
 
 ## For a folder of Streamlink plugins
@@ -190,13 +220,13 @@ Windows**: *Try* says how to see it on a PC. W1 to W9 were read a second time, a
 | W7 | No start while another user, or a copy run as admin, has it open | `single_instance.py:13, 174` | Small | fixed (PR 3) |
 | W8 | Backslashes in "VLC options" are eaten; a bad option can hang the app | `vlc_player/instance.py:381` | Small to medium | fixed (PR 3) |
 | W9 | The package loads all of Streamlink's plugins for each session | `pyinstaller_win.spec:81`, `_mac.spec:89` | Small | fixed (PR 3) |
-| W10 | Shutting Windows down with unsaved changes loses them | `managers/window_state.py:87, 175` | Medium | open |
-| W11 | The folder of the first video opened stays in use | `__main__.py`, `single_instance.py:175` | Small | open |
-| W12 | "Headphones" does nothing in the package | `build_win.sh` | Small | open |
-| W13 | A second GridPlayer stops the log, with rotation on | `utils/log_config.py` | Small | open |
-| W14 | Files put in place don't wait for a virus scanner or OneDrive | `cache.py:216`, `cookies.py:318`, `safe_write.py` | Small | partly |
-| W15 | Many files opened at once start a process each; the menu item stops at 15 | `generate_file_associations.py` | Small | open |
-| W16 | CI doesn't run the installer or an upgrade | `.github/workflows/build.yml` | Medium | open |
+| W10 | Shutting Windows down with unsaved changes loses them | `managers/window_state.py:87, 175` | Medium | fixed (PR 5) |
+| W11 | The folder of the first video opened stays in use | `__main__.py`, `single_instance.py:175` | Small | fixed (PR 5) |
+| W12 | "Headphones" does nothing in the package | `build_win.sh` | Small | fixed (PR 5) |
+| W13 | A second GridPlayer stops the log, with rotation on | `utils/log_config.py` | Small | fixed (PR 5) |
+| W14 | Files put in place don't wait for a virus scanner or OneDrive | `cache.py:216`, `cookies.py:318`, `safe_write.py` | Small | fixed (PR 5) |
+| W15 | Many files opened at once start a process each; the menu item stops at 15 | `generate_file_associations.py` | Small | fixed (PR 5) |
+| W16 | CI doesn't run the installer or an upgrade | `.github/workflows/build.yml` | Medium | fixed (PR 5) |
 
 - **W1.** Holding Shift is the app's own key for replacing what plays. Qt then proposes a move, the window accepts it as
   such, and Explorer is told the files were moved, which has it delete them. The List window guards against just this
@@ -235,20 +265,19 @@ Windows**: *Try* says how to see it on a PC. W1 to W9 were read a second time, a
 
 ### Small things on Windows
 
-- Packaged, there is no console, and each log line raises and drops an error for it (`log_config.py:94`).
-- A log file that can't be opened stops the start (`init_log.py`): a portable copy in a read-only folder.
+- Packaged, there was no console, and each log line raised and dropped an error for it. Fixed (PR 5).
+- A log file that couldn't be opened stopped the start: a portable copy in a read-only folder. Fixed (PR 5).
 - `single_instance.py:102` caught only `EOFError`: any other error of the pipe ended the listener. Fixed with W7.
-- A recent file or playlist on a network share that's gone is looked for on the interface's thread (`playlist.py:176`,
-  `recent_list.py:68`).
+- A recent file or playlist on a network share that's gone was looked for on the interface's thread. Fixed (PR 5).
 - Uninstalling leaves `cookies.txt` with its logins, a downloaded yt-dlp and up to 1 GB of cache.
-- The installer has no `MinVersion` (Qt 6.12 needs Windows 10 1809), always needs admin rights, and has Inno's own icon.
-- `.gpls` has no default program; there is no `App Paths` entry, so Win+R `gridplayer` doesn't work.
+- The installer had no `MinVersion` (added, PR 5), always needs admin rights, and has Inno's own icon.
+- `.gpls` had no default program, and Win+R `gridplayer` didn't work. Fixed (PR 5).
 - "Play with GridPlayer" is on `.ts`, `.mod`, `.rec` and `.it`, and not on pictures.
-- Chocolatey: a portable upgrade likely fails (`Move-Item -Force` onto folders that exist), and upgrading ends a running
-  GridPlayer without asking.
+- Chocolatey: a portable upgrade likely failed (`Move-Item -Force` onto folders that exist; changed, PR 5, not tried).
+  Upgrading ends a running GridPlayer without asking.
 - `release_winget.yml` gives a token to somebody else's action at `@main`: pin it to a commit.
 - From source on Python 3.11 or 3.12, more than about 60 VLC processes break `connection.wait`.
-- `freeze_support()` comes after all the imports, so each VLC process loads them (a guess at the cost).
+- `freeze_support()` came after all the imports, so each VLC process loaded them. Now it's first (PR 5).
 - A screenshot named `COM¹` or `CONIN$` isn't seen as reserved.
 - A data or install folder with other than plain letters loses Headphones and MPV's shaders. Matters after W12.
 
