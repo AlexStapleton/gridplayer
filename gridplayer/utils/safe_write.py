@@ -4,7 +4,10 @@ import contextlib
 import errno
 import os
 import shutil
+import time
 from pathlib import Path
+
+from gridplayer.params import env
 
 # no file of our own can be put beside it, or put in its place: a folder that
 # isn't ours to write to, a file mounted on its own, a name already as long as
@@ -12,6 +15,10 @@ from pathlib import Path
 _ONLY_IN_PLACE = frozenset(
     {errno.EACCES, errno.EPERM, errno.EROFS, errno.EBUSY, errno.ENAMETOOLONG}
 )
+
+# half a second, for whoever has it open to be done with it
+_REPLACE_TRIES = 10
+_REPLACE_WAIT_S = 0.05
 
 
 def write_safely(path: Path, data: bytes) -> None:
@@ -44,10 +51,32 @@ def write_safely(path: Path, data: bytes) -> None:
 
 
 def _replace(path: Path, part: Path, data: bytes) -> None:
-    part.write_bytes(data)
+    with part.open("wb") as file:
+        file.write(data)
+        file.flush()
+
+        # on the disk before the old one goes, should the power go
+        os.fsync(file.fileno())
 
     # who may read it stays as it was
     with contextlib.suppress(OSError):
         shutil.copymode(path, part)
+
+    _put_in_place(part, path)
+
+
+def _put_in_place(part: Path, path: Path) -> None:
+    """Windows refuses it while anything has the file open, which a virus
+    scanner or OneDrive does for a moment: tried again for a while."""
+
+    tries = _REPLACE_TRIES if env.IS_WINDOWS else 1
+
+    for _ in range(tries - 1):
+        try:
+            part.replace(path)
+        except PermissionError:
+            time.sleep(_REPLACE_WAIT_S)
+        else:
+            return
 
     part.replace(path)

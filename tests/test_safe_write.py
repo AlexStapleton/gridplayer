@@ -27,16 +27,10 @@ def saved(tmp_path):
 def _fail_part(monkeypatch, error):
     """Whatever is written beside the file fails, once some of it is there."""
 
-    write_bytes = Path.write_bytes
-
-    def _write_bytes(path, data):
-        if path.suffix != ".part":
-            return write_bytes(path, data)
-
-        write_bytes(path, data[:1])
+    def _fsync(_fileno):
         raise error
 
-    monkeypatch.setattr(Path, "write_bytes", _write_bytes)
+    monkeypatch.setattr(safe_write.os, "fsync", _fsync)
 
 
 def _names(path):
@@ -75,13 +69,45 @@ def test_where_only_the_file_can_be_written_it_is_written_over(saved, monkeypatc
     assert _names(saved) == ["mine.gpls"]
 
 
-def test_one_another_program_has_open_is_written_over(saved, monkeypatch):
-    """Windows refuses to put a file in the place of an open one."""
+@pytest.fixture
+def in_use(monkeypatch):
+    """Windows, refusing to put a file in the place of one that is open, for
+    as many tries as given."""
 
-    def _replace(self, target):
-        raise PermissionError(errno.EACCES, "The process cannot access the file")
+    waits = []
+    replace = Path.replace
 
-    monkeypatch.setattr(safe_write.Path, "replace", _replace)
+    def _in_use(tries):
+        def _replace(self, target):
+            if len(waits) < tries:
+                raise PermissionError(errno.EACCES, "The process cannot access it")
+
+            return replace(self, target)
+
+        monkeypatch.setattr(Path, "replace", _replace)
+
+        return waits
+
+    monkeypatch.setattr(safe_write.env, "IS_WINDOWS", True)
+    monkeypatch.setattr(safe_write.time, "sleep", waits.append)
+
+    return _in_use
+
+
+def test_one_open_for_a_moment_is_waited_for(saved, in_use, monkeypatch):
+    waits = in_use(2)
+    # nothing is written over it directly
+    monkeypatch.setattr(Path, "write_bytes", None)
+
+    write_safely(saved, b"new")
+
+    assert len(waits) == 2
+    assert saved.read_bytes() == b"new"
+    assert _names(saved) == ["mine.gpls"]
+
+
+def test_one_that_stays_open_is_written_over(saved, in_use):
+    in_use(1000)
 
     write_safely(saved, b"new")
 
