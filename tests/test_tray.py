@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from PyQt6.QtCore import QEvent, QObject, QSettings, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QSettings, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QWidget
@@ -250,6 +250,67 @@ class TestQuit:
         player.window.show()
 
         player.manager._set_quitting(None)
+        player.window.close()
+
+        assert player.terminated == 1
+
+
+class _Session:
+    """What Windows gives as it is about to end the session."""
+
+    def __init__(self, can_ask=True):
+        self._can_ask = can_ask
+        self.is_cancelled = False
+
+    def allowsInteraction(self):
+        return self._can_ask
+
+    def release(self): ...
+
+    def cancel(self):
+        self.is_cancelled = True
+
+
+class TestWindowsShuttingDown:
+    @pytest.fixture(autouse=True)
+    def _windows(self, monkeypatch, settings, player):
+        monkeypatch.setattr(window_state_module.env, "IS_WINDOWS", True)
+        settings.set("player/tray_icon", True)
+        settings.set("player/close_to_tray", True)
+        player.window.show()
+
+    def test_asks_while_there_is_time_and_once(self, player):
+        session = _Session()
+
+        player.manager._on_session_ending(session)
+        # closed as Windows ends the app: no time to be asked again
+        player.save_answer = False
+        player.window.close()
+
+        assert not session.is_cancelled
+        assert player.terminated == 1
+
+    def test_cancelled_it_is_called_off(self, player):
+        player.save_answer = False
+        session = _Session()
+
+        player.manager._on_session_ending(session)
+
+        assert session.is_cancelled
+        player.window.close()
+        assert player.is_in_tray
+
+    def test_called_off_elsewhere_closing_goes_to_the_tray_again(self, player):
+        player.manager._on_session_ending(_Session())
+
+        player.manager._on_active_again(Qt.ApplicationState.ApplicationActive)
+        player.window.close()
+
+        assert player.terminated == 0
+        assert player.is_in_tray
+
+    def test_with_no_asking_it_only_quits(self, player):
+        player.manager._on_session_ending(_Session(can_ask=False))
         player.window.close()
 
         assert player.terminated == 1
