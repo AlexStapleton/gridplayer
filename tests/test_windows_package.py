@@ -35,6 +35,18 @@ def test_the_installer_replaces_files_of_the_same_version():
     assert "ignoreversion" in files
 
 
+def test_the_installer_takes_out_only_folders_of_the_apps_own():
+    """The app's folder can be a portable copy's, with the user's data in it."""
+
+    names = [
+        re.search(r'Name: "(.*?)"', line).group(1) for line in _section("InstallDelete")
+    ]
+
+    assert r"{app}\_internal" in names
+    assert all(re.fullmatch(r"\{app\}\\\w+", name) for name in names)
+    assert not any("portable" in name for name in names)
+
+
 def test_a_playlists_icon_is_where_the_package_has_it():
     block = associations.generate_ext_block(
         "gpls", "Playlist", is_multiselect=False, is_new_ext=True

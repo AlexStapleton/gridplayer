@@ -27,6 +27,13 @@ ChangesAssociations=yes
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+; What the version before had and this one may not: an old package's metadata is
+; read as if it were this one's. Never {app} itself, which can hold portable_data.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\libVLC"
+Type: filesandordirs; Name: "{app}\libmpv"
+
 [Files]
 ; ignoreversion: without it a file whose version is the installed one's is left as
 ; it was. GridPlayer.exe, all of the app's code in it, says only X.Y.Z, and
