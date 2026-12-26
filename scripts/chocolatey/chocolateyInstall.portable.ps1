@@ -17,7 +17,18 @@ Install-ChocolateyZipPackage @packageArgs
 # Zip root is GridPlayer/; hoist contents so the package dir is the app root
 $nestedDir = Join-Path $unzipLocation '{APP_NAME}'
 if (Test-Path -LiteralPath $nestedDir) {
-  Get-ChildItem -LiteralPath $nestedDir -Force | Move-Item -Destination $unzipLocation -Force
+  foreach ($item in Get-ChildItem -LiteralPath $nestedDir -Force) {
+    $target = Join-Path $unzipLocation $item.Name
+
+    # A folder is never moved onto one that is there: at an upgrade, the old
+    # one goes first, but for the user's settings
+    if (Test-Path -LiteralPath $target) {
+      if ($item.Name -eq 'portable_data') { continue }
+      Remove-Item -LiteralPath $target -Recurse -Force
+    }
+
+    Move-Item -LiteralPath $item.FullName -Destination $target
+  }
   Remove-Item -LiteralPath $nestedDir -Recurse -Force
 }
 

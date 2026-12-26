@@ -216,6 +216,30 @@ jobs:
           cat "$app/portable_data/self-check.txt" 2> /dev/null || true
           [ -z "$failed" ]
 
+      # Over one of the same version that has other files, as a build of a fork
+      # goes over a release: what it leaves is what the portable zip has. The
+      # installer skips such files, or leaves old ones behind, without a word
+      - name: Install over an older one
+        run: |
+          app="$RUNNER_TEMP/portable/GridPlayer"
+          installed="$RUNNER_TEMP/installed"
+          install() {
+            dist/*-install.exe //VERYSILENT //SUPPRESSMSGBOXES //NORESTART \
+              "//DIR=$(cygpath -w "$installed")" "//LOG=$(cygpath -w "$RUNNER_TEMP/setup.log")"
+          }
+
+          install
+          echo old >> "$installed/GridPlayer.exe"
+          echo old >> "$installed/libmpv/libmpv-2.dll"
+          mkdir "$installed/_internal/yt_dlp-2020.1.1.dist-info"
+          install
+
+          rm -rf "$app/portable_data"
+          diff -rq --exclude="unins000.*" "$app" "$installed"
+
+          reg query "HKLM\\Software\\RegisteredApplications" //v GridPlayer | grep Capabilities
+          reg query "HKLM\\Software\\Clients\\Media\\GridPlayer\\Capabilities"
+
       - name: Save release binaries for windows ${{ matrix.arch }}
         uses: actions/upload-artifact@v7
         with:
