@@ -184,6 +184,36 @@ class TestMergingBackWhatWasRefreshed:
         assert refreshed == 0
         assert _values(store.jar) == {(".youtube.com", "SID"): "abc"}
 
+    def test_what_was_left_as_given_does_not_undo_a_newer_login(self, tmp_path):
+        """A resolve begun with the old login, ending after the new one is in."""
+
+        store = _store(tmp_path, _line(".youtube.com", "SID", "stale"))
+        given = store.dump()
+
+        store.save(_jar_of(_line(".youtube.com", "SID", "fresh")))
+
+        assert store.merge(given, given=given) == 0
+        assert _values(store.jar) == {(".youtube.com", "SID"): "fresh"}
+
+    def test_nor_does_what_it_made_of_the_old_one(self, tmp_path):
+        store = _store(tmp_path, _line(".youtube.com", "SID", "stale"))
+        given = store.dump()
+
+        store.save(_jar_of(_line(".youtube.com", "SID", "fresh")))
+
+        handed_back = NETSCAPE_HEADER + _line(".youtube.com", "SID", "stale 2")
+
+        assert store.merge(handed_back, given=given) == 0
+        assert _values(store.jar) == {(".youtube.com", "SID"): "fresh"}
+
+    def test_what_changed_from_what_was_given_is_taken(self, tmp_path):
+        store = _store(tmp_path, _line(".youtube.com", "SID", "old"))
+
+        handed_back = NETSCAPE_HEADER + _line(".youtube.com", "SID", "new")
+
+        assert store.merge(handed_back, given=store.dump()) == 1
+        assert _values(store.jar) == {(".youtube.com", "SID"): "new"}
+
     def test_a_domain_deleted_meanwhile_does_not_come_back(self, tmp_path):
         """The resolve that is merging started before the deletion."""
 
