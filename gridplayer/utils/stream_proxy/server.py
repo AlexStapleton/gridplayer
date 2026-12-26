@@ -99,6 +99,10 @@ class StreamProxyServer(LocalHTTPServer):
         self._owned_lock = Lock()
         self._owned_ids: dict[str, set[tuple[str, str]]] = {}
         self._held: Counter[str] = Counter()
+        # requests being served, by the same, and those let go of meanwhile:
+        # what such a request hands out is kept anew, for the last to clear
+        self._under_way: Counter[str] = Counter()
+        self._let_go_meanwhile: set[str] = set()
 
         # what each stream a video was handed last could not be fetched for,
         # for the video that failed on it to say why. Not by session: one
@@ -230,8 +234,11 @@ class StreamProxyServer(LocalHTTPServer):
     def hold(self, url: str) -> None:
         """A video plays this URL of ours: what is kept for it stays."""
 
+        owner = _owner_of(_parse_request(url))
+
         with self._owned_lock:
-            self._held[_owner_of(_parse_request(url))] += 1
+            self._held[owner] += 1
+            self._let_go_meanwhile.discard(owner)
 
     def let_go(self, url: str) -> None:
         """One no longer does. With the last of them goes what is kept for it
@@ -247,8 +254,17 @@ class StreamProxyServer(LocalHTTPServer):
 
             del self._held[owner]
 
-            ids = self._owned_ids.pop(owner, set())
-            ids -= set().union(*self._owned_ids.values())
+            if self._under_way[owner] > 0:
+                self._let_go_meanwhile.add(owner)
+            else:
+                self._forget_owner(owner)
+
+    def _forget_owner(self, owner: str) -> None:
+        """With _owned_lock held: another video's could be found kept, and
+        gone by the time it is taken."""
+
+        ids = self._owned_ids.pop(owner, set())
+        ids -= set().union(*self._owned_ids.values())
 
         self._forget(ids)
 
@@ -274,6 +290,15 @@ class StreamProxyServer(LocalHTTPServer):
                 if session is not None:
                     session.close()
 
+    def session_of(self, stream: Stream) -> StreamSession | None:
+        """What a stream is fetched with, None where it doesn't say. Not always
+        what its URL of ours says: renewed, it can have another token to send."""
+
+        if stream.session is None:
+            return None
+
+        return self.get_session(self._add_session(stream.session, self._owner()))
+
     def get_session(self, session_id: str) -> StreamSession:
         with self._sessions_lock:
             return self._sessions.get(session_id)
@@ -286,12 +311,26 @@ class StreamProxyServer(LocalHTTPServer):
     def serving(self, query: dict[str, str]):
         """While a request is served, for what it hands out to be its own."""
 
-        self._serving.owner = _owner_of(query)
+        owner = _owner_of(query)
+        self._serving.owner = owner
+
+        with self._owned_lock:
+            self._under_way[owner] += 1
 
         try:
             yield
         finally:
             self._serving.owner = None
+
+            with self._owned_lock:
+                self._under_way[owner] -= 1
+
+                if self._under_way[owner] <= 0:
+                    del self._under_way[owner]
+
+                    if owner in self._let_go_meanwhile:
+                        self._let_go_meanwhile.discard(owner)
+                        self._forget_owner(owner)
 
     def note_failure(self, query: dict[str, str], failure: ProxyFailure) -> None:
         with self._failures_lock:
@@ -597,6 +636,10 @@ def _pick_audio_track(stream: Stream, name: str) -> Stream | None:
 class ProxyRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    # The headers and the body are sent apart, and players keep their connection:
+    # the body waited for word that the headers had come, some 45 ms a request
+    disable_nagle_algorithm = True
+
     def __init__(self, *args, **kwargs):
         self._log = logging.getLogger(self.__class__.__name__)
 
@@ -669,8 +712,10 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
 
+            session = self.server.session_of(stream_params) or stream_session
+
             try:
-                stream = stream_session.get_stream(stream_params)
+                stream = session.get_stream(stream_params)
             except RuntimeError as err:
                 self._log.error(f"Cannot handle stream: {err}")
                 self.send_error(HTTPStatus.BAD_REQUEST)

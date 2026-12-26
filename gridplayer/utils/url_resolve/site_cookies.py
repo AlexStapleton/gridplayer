@@ -7,10 +7,11 @@ only where its site said. Never logged.
 """
 
 from collections.abc import Iterable
+from functools import lru_cache
 from http.cookiejar import Cookie
 
 from gridplayer.models.stream import StreamCookie
-from gridplayer.utils.cookies import cookie_jar
+from gridplayer.utils.cookies import cookie_jar, cookies_stamp
 from gridplayer.utils.percent_re import untangle_percent_re
 
 
@@ -69,6 +70,14 @@ def _of_cookie(cookie: Cookie) -> StreamCookie:
 
 
 def _not_stored(cookies: Iterable[StreamCookie]) -> tuple[StreamCookie, ...]:
-    stored = {_of_cookie(cookie) for cookie in cookie_jar() or ()}
+    stored = _stored(cookies_stamp())
 
     return tuple(sorted({cookie for cookie in cookies if cookie not in stored}))
+
+
+@lru_cache(maxsize=1)
+def _stored(_stamp) -> frozenset[StreamCookie]:
+    """Asked for each format of a video: gone through once for as long as the
+    store stays as it is, which its stamp says."""
+
+    return frozenset(_of_cookie(cookie) for cookie in cookie_jar() or ())

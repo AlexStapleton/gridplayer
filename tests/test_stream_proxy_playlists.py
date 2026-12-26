@@ -939,6 +939,13 @@ class TestAPlaylistAsTheHostSendsIt:
             "https://cdn.example/live/fußball.ts"
         ]
 
+    def test_a_mark_before_it_is_no_part_of_it(self):
+        _text, server = self._served(
+            "\ufeff#EXTM3U\n#EXTINF:2,\n1.ts\n#EXT-X-ENDLIST\n"
+        )
+
+        assert [s.url for s in server.streams] == ["https://cdn.example/live/1.ts"]
+
     def test_only_the_edge_of_a_long_window_is_pointed_at_us(self):
         window = "".join(f"#EXTINF:2,\n{n}.ts\n" for n in range(3000))
 

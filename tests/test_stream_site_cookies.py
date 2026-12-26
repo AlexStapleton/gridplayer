@@ -3,12 +3,19 @@ the host it is for, and never into the log."""
 
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 import requests
 from streamlink import Streamlink
 
-from gridplayer.models.stream import HashableDict, Stream, StreamCookie
+from gridplayer.models.stream import (
+    HashableDict,
+    Stream,
+    StreamCookie,
+    StreamOrigin,
+    Streams,
+)
 from gridplayer.models.stream import StreamSessionOpts as Opts
 from gridplayer.utils.stream_proxy import session as proxy_session
 from gridplayer.utils.stream_proxy.server import ProxyRequestHandler, StreamProxyServer
@@ -33,6 +40,7 @@ def stored(monkeypatch):
 
     jar = Streamlink(plugins_builtin=False).http.cookies
     monkeypatch.setattr(site_cookies, "cookie_jar", lambda: jar or None)
+    monkeypatch.setattr(site_cookies, "cookies_stamp", object)
 
     return jar
 
@@ -117,6 +125,54 @@ def test_the_host_is_given_them(monkeypatch):
 
     assert requests.get(url, timeout=10).content == b"ok"
     assert asked == ["mine=1"]
+
+    for server in (host, proxy):
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("kind", ["cookie", "header"])
+def test_a_renewed_stream_is_fetched_with_its_new_token(monkeypatch, kind):
+    """Asked for with the old one, it was refused again."""
+
+    class _Host(BaseHTTPRequestHandler):
+        def do_GET(self):
+            sent = f"{self.headers.get('Cookie')} {self.headers.get('X-Token')}"
+            is_let_in = "new" in sent and self.path == "/new"
+            self.send_response(200 if is_let_in else 403)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *args): ...
+
+    host = ThreadingHTTPServer(("127.0.0.1", 0), _Host)
+
+    def _stream(token):
+        opts = (
+            Opts("site", HashableDict({}), (StreamCookie("t", token, "127.0.0.1"),))
+            if kind == "cookie"
+            else Opts("site", HashableDict({"X-Token": token}))
+        )
+        return Stream(
+            f"http://127.0.0.1:{host.server_port}/{token}",
+            "http",
+            session=opts,
+            origin=StreamOrigin("https://site.example/", "720p"),
+        )
+
+    monkeypatch.setattr(proxy_session, "configure_session", lambda _s: None)
+    proxy = StreamProxyServer(
+        ("127.0.0.1", 0),
+        ProxyRequestHandler,
+        resolve_source=lambda _url, headers=None: SimpleNamespace(
+            streams=Streams({"720p": _stream("new")})
+        ),
+    )
+    for server in (host, proxy):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    assert requests.get(proxy.add_stream(_stream("old")), timeout=10).status_code == 200
 
     for server in (host, proxy):
         server.shutdown()

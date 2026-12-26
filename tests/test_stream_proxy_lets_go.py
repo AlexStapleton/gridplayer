@@ -96,3 +96,39 @@ def test_opened_again_and_again_nothing_piles_up(proxy):
         before = url
 
     assert _kept(proxy) == (2, 1, 1)
+
+
+def test_closed_while_it_is_served_nothing_stays(proxy):
+    """What the request hands out by then is kept for nobody."""
+
+    url = proxy.add_stream(_stream("a"))
+    proxy.hold(url)
+
+    with proxy.serving(_parse_request(url)):
+        proxy.let_go(url)
+        proxy.add_stream(_stream("a part"))
+        proxy.add_base("https://cdn.example/base/", _stream("a").session)
+
+    assert _kept(proxy) == (0, 0, 0)
+    assert not proxy._owned_ids
+    assert not proxy._under_way
+    assert not proxy._let_go_meanwhile
+
+
+def test_opened_again_while_it_is_served_it_stays(proxy):
+    url = proxy.add_stream(_stream("a"))
+    proxy.hold(url)
+
+    with proxy.serving(_parse_request(url)):
+        proxy.let_go(url)
+        assert proxy.add_stream(_stream("a")) is not None
+        proxy.hold(url)
+
+    assert proxy.get_stream(_parse_request(url)["stream_id"]) is not None
+
+
+def test_players_are_answered_at_once_and_all_together():
+    """45 ms a request, and a second for the sixth cell to ask at once."""
+
+    assert ProxyRequestHandler.disable_nagle_algorithm
+    assert StreamProxyServer.request_queue_size >= 64

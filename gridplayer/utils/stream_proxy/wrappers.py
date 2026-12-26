@@ -262,8 +262,9 @@ class HLSProxy(HTTPStreamProxy):
         self._res = self._fetch()
 
         # as HLS says it is, whatever the host does: names in it that aren't
-        # plain letters came out as other addresses
-        self._res.encoding = "utf-8"
+        # plain letters came out as other addresses. Some start with a mark that
+        # says so, which is no part of it
+        self._res.encoding = "utf-8-sig"
 
         return parse_m3u8(self._res.text, self._playlist_base_url)
 
