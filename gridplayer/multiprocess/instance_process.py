@@ -173,7 +173,9 @@ class InstanceProcess(CommandLoop, ABC):
 
     # process
     def release_player(self, player_id):
-        self._players[player_id].cleanup_final()
+        # let go of here too: kept, it has its pipe open for as long as this
+        # process has another player
+        self._players.pop(player_id).cleanup_final()
 
         with self.player_count.get_lock():
             self.player_count.value -= 1

@@ -6,6 +6,13 @@ class VlcPlayerThreaded(CommandLoopThreaded, VlcPlayerBase):
     def start(self):
         self.cmd_loop_start_thread(self.init_player)
 
+    def cmd_loop_thread_func(self):
+        try:
+            super().cmd_loop_thread_func()
+        finally:
+            # released, or never to be: nothing more is said through it
+            self.cmd_pipe_close()
+
     def cmd_process_command(self, command_args, command_name):
         # Commands go on arriving until the loop stops: the steps of a load,
         # the re-applies VLC's events ask for. Behind the release they would
