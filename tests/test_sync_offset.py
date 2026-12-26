@@ -225,6 +225,21 @@ class TestHeld:
 
         assert follower.sync.hold == SyncHold.ENDED
 
+    @pytest.mark.parametrize(
+        ("behind_ms", "is_held"), [(-50, True), (0, True), (100, True), (500, False)]
+    )
+    def test_a_clock_just_before_its_end_does_not_let_it_go(self, behind_ms, is_held):
+        """Caught up a little ahead of the clock, it was held at its end, and
+        let go by that clock's next time."""
+
+        follower = Cell(0, length_ms=5_000)
+        follower.sync.go_to(5_000)
+
+        end_ms = 5_000 - END_HOLD_MS
+        follower.sync.follow_clock(Cell(0), end_ms - behind_ms)
+
+        assert follower.sync.is_held is is_held
+
     def test_loading_again_it_follows_no_clock(self):
         follower = Cell(0, length_ms=5_000)
         follower.sync.go_to(9_000)
