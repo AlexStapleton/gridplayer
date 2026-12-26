@@ -313,7 +313,7 @@ def fetch_list_url(url: str, progress=None, max_bytes=None) -> bytes:
         fetch_capped,
     )
 
-    session = Streamlink()
+    session = Streamlink(plugins_builtin=False)
     configure_session(session)
 
     on_read = None if progress is None else functools.partial(progress, "bytes")

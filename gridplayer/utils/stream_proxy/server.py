@@ -2,6 +2,7 @@ import dataclasses
 import logging
 import time
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Iterable
 from contextlib import contextmanager
 from http import HTTPStatus
@@ -91,6 +92,14 @@ class StreamProxyServer(LocalHTTPServer):
         self._bases_lock = Lock()
         self._bases: dict[str, tuple[str, str]] = {}
 
+        # What is kept above, by the stream a video was handed that it is for,
+        # and how many videos have each of those: a link opened again gets
+        # URLs signed anew, and with them new streams, for as long as the app
+        # runs. Never by age: a video paused for hours asks for the next one
+        self._owned_lock = Lock()
+        self._owned_ids: dict[str, set[tuple[str, str]]] = {}
+        self._held: Counter[str] = Counter()
+
         # what each stream a video was handed last could not be fetched for,
         # for the video that failed on it to say why. Not by session: one
         # session serves every stream of a service, other videos' as well
@@ -119,16 +128,18 @@ class StreamProxyServer(LocalHTTPServer):
         return str(uuid3(self._ns_uuid, str(hash(token))))
 
     def add_stream(self, stream: Stream, fragment: str | None = None) -> str:
-        session_id = self._add_session(stream.session)
-
         is_by_id = fragment is not None or stream.is_complex or stream.is_refreshable
+
+        owner = self._owner() or (self.generate_id(stream) if is_by_id else stream.url)
+
+        session_id = self._add_session(stream.session, owner)
 
         if is_by_id:
             # audio tracks and fragment lists do not fit into a query string,
             # and a stream that may be resolved again has to stay reachable
             # under the same id once its URLs have been replaced
             params = {
-                "stream_id": self._add_stream(stream),
+                "stream_id": self._add_stream(stream, owner),
                 "session_id": session_id,
             }
 
@@ -151,10 +162,12 @@ class StreamProxyServer(LocalHTTPServer):
         them once per segment takes seconds.
         """
 
+        owner = self._owner() or self.generate_id(stream)
+
         params = self._owned(
             {
-                "stream_id": self._add_stream(stream),
-                "session_id": self._add_session(stream.session),
+                "stream_id": self._add_stream(stream, owner),
+                "session_id": self._add_session(stream.session, owner),
             }
         )
 
@@ -172,10 +185,11 @@ class StreamProxyServer(LocalHTTPServer):
         be, and the player builds the rest of the name itself.
         """
 
-        session_id = self._add_session(stream_session)
         owner = self._owner()
+        session_id = self._add_session(stream_session, owner)
 
         base_id = self.generate_id((base_url, session_id, owner))
+        self._own("base", base_id, owner)
 
         with self._bases_lock:
             self._bases[base_id] = (base_url, session_id, owner)
@@ -212,6 +226,53 @@ class StreamProxyServer(LocalHTTPServer):
             "session_id": session_id,
             "owner": owner,
         }
+
+    def hold(self, url: str) -> None:
+        """A video plays this URL of ours: what is kept for it stays."""
+
+        with self._owned_lock:
+            self._held[_owner_of(_parse_request(url))] += 1
+
+    def let_go(self, url: str) -> None:
+        """One no longer does. With the last of them goes what is kept for it
+        and for nothing else."""
+
+        owner = _owner_of(_parse_request(url))
+
+        with self._owned_lock:
+            self._held[owner] -= 1
+
+            if self._held[owner] > 0:
+                return
+
+            del self._held[owner]
+
+            ids = self._owned_ids.pop(owner, set())
+            ids -= set().union(*self._owned_ids.values())
+
+        self._forget(ids)
+
+        with self._failures_lock:
+            self._failures.pop(owner, None)
+
+    def _own(self, kind: str, kept_id: str, owner: str) -> None:
+        with self._owned_lock:
+            self._owned_ids.setdefault(owner, set()).add((kind, kept_id))
+
+    def _forget(self, ids: set[tuple[str, str]]) -> None:
+        for kind, kept_id in ids:
+            if kind == "stream":
+                with self._streams_lock:
+                    self._streams.pop(kept_id, None)
+            elif kind == "base":
+                with self._bases_lock:
+                    self._bases.pop(kept_id, None)
+            else:
+                with self._sessions_lock:
+                    session = self._sessions.pop(kept_id, None)
+
+                if session is not None:
+                    session.close()
 
     def get_session(self, session_id: str) -> StreamSession:
         with self._sessions_lock:
@@ -319,8 +380,9 @@ class StreamProxyServer(LocalHTTPServer):
 
         return {**params, "owner": owner} if owner else params
 
-    def _add_session(self, stream_session) -> str:
+    def _add_session(self, stream_session, owner: str) -> str:
         session_id = self.generate_id(stream_session)
+        self._own("session", session_id, owner)
 
         with self._sessions_lock:
             if self._sessions.get(session_id) is None:
@@ -330,8 +392,9 @@ class StreamProxyServer(LocalHTTPServer):
 
         return session_id
 
-    def _add_stream(self, stream: Stream) -> str:
+    def _add_stream(self, stream: Stream, owner: str) -> str:
         stream_id = self.generate_id(stream)
+        self._own("stream", stream_id, owner)
 
         with self._streams_lock:
             if self._streams.get(stream_id) is None:
@@ -352,7 +415,15 @@ class StreamProxyServer(LocalHTTPServer):
 
             streams = self._resolve_streams(origin)
 
-            self._refreshed[origin.url] = (time.monotonic(), streams)
+            now = time.monotonic()
+
+            with self._refresh_lock:
+                # no use once the burst is over
+                for url, (at, _streams) in list(self._refreshed.items()):
+                    if now - at >= REFRESH_COOLDOWN:
+                        del self._refreshed[url]
+
+                self._refreshed[origin.url] = (now, streams)
 
             return streams
 
@@ -384,7 +455,7 @@ class StreamProxyServer(LocalHTTPServer):
         if fresh.session is None:
             return None
 
-        session = self.get_session(self._add_session(fresh.session))
+        session = self.get_session(self._add_session(fresh.session, self._owner()))
 
         try:
             init_fragment, fragments = session.playlist_segments(fresh)

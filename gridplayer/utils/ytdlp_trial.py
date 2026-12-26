@@ -77,6 +77,7 @@ YT_DLP_USED: tuple[tuple[str, str | None], ...] = (
     # utils/host_env.py wraps it
     ("yt_dlp.utils", "Popen"),
     ("yt_dlp.utils", "Popen._fix_pyinstaller_issues"),
+    ("yt_dlp.cookies", "LenientSimpleCookie"),
     ("yt_dlp.globals", "supported_js_runtimes"),
     ("yt_dlp.extractor", "gen_extractor_classes"),
     ("yt_dlp.extractor", "youtube"),

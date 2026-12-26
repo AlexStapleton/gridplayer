@@ -196,7 +196,7 @@ class FakeStreamlinkSession:
     from a setting being cleared again.
     """
 
-    def __init__(self, headers=None):
+    def __init__(self, headers=None, plugins_builtin=True):
         # a urllib3 global on the real thing, so what it was last told is
         # kept here where a test can see it rather than being applied
         self.address_family = None

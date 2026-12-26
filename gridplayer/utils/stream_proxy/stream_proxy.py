@@ -25,7 +25,15 @@ class StreamProxy(QThread):
         self.server.serve_forever()
 
     def add_stream(self, stream: Stream) -> str:
-        return self.server.add_stream(stream)
+        """A URL of ours for a video to play, until release_stream."""
+
+        url = self.server.add_stream(stream)
+        self.server.hold(url)
+
+        return url
+
+    def release_stream(self, url: str) -> None:
+        self.server.let_go(url)
 
     def cleanup(self) -> None:
         self._log.debug("Shutting down stream proxy server")

@@ -910,6 +910,7 @@ class VideoBlock(QWidget):
 
     def closeEvent(self, event) -> None:
         self.cleanup()
+        self.stream.release()
         event.accept()
 
     def wheelEvent(self, event):

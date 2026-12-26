@@ -28,11 +28,21 @@ class StreamProxyManager(ManagerBase):
     def commands(self):
         return {
             "add_stream": self.cmd_add_stream,
+            "release_stream": self.cmd_release_stream,
             "stream_failure": self.cmd_stream_failure,
         }
 
     def cmd_add_stream(self, stream: Stream) -> str:
         return self.stream_proxy.add_stream(stream)
+
+    def cmd_release_stream(self, url: str) -> None:
+        """A video no longer plays this URL of the proxy's."""
+
+        with self._stream_proxy_lock:
+            proxy = self._stream_proxy
+
+        if proxy is not None:
+            proxy.release_stream(url)
 
     def cmd_stream_failure(self, url: str):
         """What the stream behind a URL of the proxy's last could not be

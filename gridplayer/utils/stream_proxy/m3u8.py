@@ -9,12 +9,17 @@ from gridplayer.models.stream import StreamFragment
 LIVESTREAM_EDGE = 16
 
 
-def m3u8_to_str(hls_playlist: M3U8):
-    # grab only the edge if it's a livestream
+def keep_live_edge(hls_playlist: M3U8) -> None:
+    """Only the last segments of a livestream's window."""
+
     if _is_live_window(hls_playlist):
-        segments = hls_playlist.segments[-LIVESTREAM_EDGE:]
-    else:
-        segments = hls_playlist.segments
+        hls_playlist.segments = hls_playlist.segments[-LIVESTREAM_EDGE:]
+
+
+def m3u8_to_str(hls_playlist: M3U8):
+    keep_live_edge(hls_playlist)
+
+    segments = hls_playlist.segments
 
     # the edge starts further along than the window did, and a segment
     # encrypted without an IV of its own is decrypted with its number

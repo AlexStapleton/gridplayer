@@ -263,7 +263,7 @@ def thread_session():
     stamp = session_stamp()
 
     if getattr(_session_local, "stamp", None) != stamp:
-        session = Streamlink()
+        session = Streamlink(plugins_builtin=False)
         configure_session(session)
 
         _session_local.session = session

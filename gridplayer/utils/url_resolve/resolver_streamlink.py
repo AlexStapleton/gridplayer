@@ -5,12 +5,19 @@ from streamlink import NoPluginError, PluginError, Streamlink
 from streamlink.plugin import Plugin
 from streamlink.stream.hls import HLSStream, MuxedHLSStream
 
-from gridplayer.models.stream import HashableDict, Stream, Streams, StreamSessionOpts
+from gridplayer.models.stream import (
+    HashableDict,
+    Stream,
+    StreamCookie,
+    Streams,
+    StreamSessionOpts,
+)
 from gridplayer.settings import Settings
 from gridplayer.utils.network import configure_session
 from gridplayer.utils.network_errors import log_failure
 from gridplayer.utils.streamlink_plugins import add_user_plugins, argument_defaults
 from gridplayer.utils.url_resolve.resolver_base import ResolverBase
+from gridplayer.utils.url_resolve.site_cookies import cookies_of_session
 from gridplayer.utils.url_resolve.static import NoResolverPlugin, ResolverFailed
 from gridplayer.utils.url_resolve.stream_detect import (
     is_hls_live_stream,
@@ -195,6 +202,10 @@ class StreamlinkResolver(ResolverBase):
             session=self._session_opts(src_stream),
         )
 
+    @cached_property
+    def _site_cookies(self) -> tuple[StreamCookie, ...]:
+        return cookies_of_session(self._session)
+
     def _session_opts(self, src_stream) -> StreamSessionOpts:
         """What the proxy fetches the stream with: the session's headers, and
         over them those the plugin gave the stream itself, such as the
@@ -206,6 +217,7 @@ class StreamlinkResolver(ResolverBase):
         return StreamSessionOpts(
             service=self._service_id,
             session_headers=HashableDict(headers),
+            cookies=self._site_cookies,
         )
 
 

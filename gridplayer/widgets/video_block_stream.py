@@ -372,6 +372,8 @@ class StreamControl(VideoBlockPart):
 
         stream_audio = None
 
+        played_before = self._proxied_urls
+
         if stream.protocol == "direct":
             url = stream.url
             self._proxied_urls = ()
@@ -379,6 +381,9 @@ class StreamControl(VideoBlockPart):
         else:
             stream = self._with_audio_language(stream)
             url, stream_audio = self._add_to_proxy(self._with_origin(stream, quality))
+
+        # after: the same stream again is kept rather than made anew
+        self._release(played_before)
 
         self._loaded_at = time.monotonic()
 
@@ -437,6 +442,17 @@ class StreamControl(VideoBlockPart):
             return ""
 
         return self._block.video_params.audio_languages
+
+    def release(self):
+        """The cell is closed: nothing of the proxy's is played any more."""
+
+        self._release(self._proxied_urls)
+        self._proxied_urls = ()
+        self._sound_url = None
+
+    def _release(self, urls: tuple[str, ...]):
+        for url in urls:
+            self._block._ctx.commands.release_stream(url)
 
     def _add_to_proxy(self, stream) -> tuple[str, StreamAudio | None]:
         """The link to play, and the sound's where the driver opens it apart."""

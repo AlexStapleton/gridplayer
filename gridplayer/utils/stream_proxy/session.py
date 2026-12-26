@@ -1,4 +1,5 @@
 import logging
+from threading import Lock
 from types import MappingProxyType
 
 from streamlink import Streamlink
@@ -15,6 +16,7 @@ from gridplayer.utils.stream_proxy.wrappers import (
     HTTPPlaylistStream,
     HTTPStreamProxy,
 )
+from gridplayer.utils.url_resolve.site_cookies import put_cookies
 
 # wrappers that fetch their URL from the host themselves, and so are all
 # built out of the same session, headers and cookies
@@ -33,8 +35,11 @@ class StreamSession:
         self._stream_session = stream_session
         self._server = server
 
-        self._session = Streamlink()
+        # no link is looked up with it
+        self._session = Streamlink(plugins_builtin=False)
 
+        # requests come on threads of their own, many at once
+        self._settings_lock = Lock()
         self._settings_stamp = session_stamp()
 
         self._apply_settings()
@@ -57,6 +62,9 @@ class StreamSession:
 
         return HLSProxy(**self._relay_args(stream), stream=stream).fetch_segments()
 
+    def close(self) -> None:
+        self._session.http.close()
+
     def _sync_settings(self) -> None:
         """Pick up settings that were edited since this session was made.
 
@@ -67,14 +75,17 @@ class StreamSession:
 
         stamp = session_stamp()
 
-        if stamp == self._settings_stamp:
-            return
+        # one waits for the other to be done: gone ahead, it would be sent
+        # with half of them
+        with self._settings_lock:
+            if stamp == self._settings_stamp:
+                return
 
-        self._log.debug("Settings were edited, applying them to the session")
+            self._log.debug("Settings were edited, applying them to the session")
 
-        self._settings_stamp = stamp
+            self._apply_settings()
 
-        self._apply_settings()
+            self._settings_stamp = stamp
 
     def _apply_settings(self) -> None:
         """The settings, and then what the resolver said on top of them.
@@ -88,6 +99,7 @@ class StreamSession:
         configure_session(self._session)
 
         self._session.http.headers.update(self._stream_session.session_headers)
+        put_cookies(self._session, self._stream_session.cookies)
 
     def _get_solo_stream(self, stream: Stream):
         wrapper = self._solo_wrapper(stream)
