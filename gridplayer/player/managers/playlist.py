@@ -412,6 +412,14 @@ class PlaylistManager(ManagerBase):
                 "{}\n\n{}".format(translate("Error", "File not found!"), playlist_file)
             )
             return
+        except OSError as e:
+            self._log.error(f"Playlist read error: {e}")
+            self.error.emit(
+                "{}\n\n{}".format(
+                    translate("Error", "Failed to open playlist!"), playlist_file
+                )
+            )
+            return
 
         if not self.load_playlist(playlist):
             return
