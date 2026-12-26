@@ -92,6 +92,8 @@ class PlaylistManager(ManagerBase):
         super().__init__(**kwargs)
 
         self._file_look = FileLook(self)
+        # the last playlist looked for, and not there so far
+        self._is_last_not_opened = False
 
         self._ctx.is_shuffle_on_load = Settings().get("playlist/shuffle_on_load")
 
@@ -148,6 +150,10 @@ class PlaylistManager(ManagerBase):
 
         path = self._saved_playlist_path
 
+        if path is None and not self._ctx.video_blocks and self._is_last_not_opened:
+            # its drive isn't there today, or not found yet: for another day
+            return
+
         if path is None or not Settings().get("player/reopen_last_playlist"):
             Settings().set("last_playlist", "")
         else:
@@ -177,6 +183,7 @@ class PlaylistManager(ManagerBase):
 
         path = Path(last_playlist)
 
+        self._is_last_not_opened = True
         self._file_look.look(path, Path.is_file, partial(self._restore, path))
 
     def _restore(self, path: Path, is_there: bool) -> None:
@@ -188,6 +195,8 @@ class PlaylistManager(ManagerBase):
         # opened while it was looked for
         if self._saved_playlist_path is not None or self._ctx.video_blocks:
             return
+
+        self._is_last_not_opened = False
 
         Settings().set("last_playlist", "")
         Settings().sync()

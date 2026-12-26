@@ -1817,6 +1817,23 @@ class TestLastPlaylist:
         load.assert_not_called()
         assert errors == []
 
+    def test_one_not_there_today_is_kept_for_another_day(
+        self, manager, settings, tmp_path
+    ):
+        """Its drive not plugged in, it was forgotten as the player closed."""
+
+        gone = str(tmp_path / "gone.gpls")
+        settings["last_playlist"] = gone
+        manager.restore_last_playlist()
+
+        manager.remember_last_playlist()
+        assert settings["last_playlist"] == gone
+
+        # other videos were opened instead: those are the last
+        manager._ctx.video_blocks = [object()]
+        manager.remember_last_playlist()
+        assert settings["last_playlist"] == ""
+
     def test_restore_leaves_videos_opened_meanwhile(
         self, manager, mocker, last_playlist
     ):

@@ -148,9 +148,51 @@ Before and after, on the same busy container (2026-12-26):
 - **S14.** `memmove` would let other threads run during a copy, but not the interface's own, which makes it. It also has
   to hold the shared memory open, which can keep it from being closed. S1 took away most of the copies.
 
-**Still open:** S2 (the overlay painted with every frame, on painted outputs only: not Windows' default), S4's one table
-of plugins for all, S8's lack of a limit (each missing file is still looked for once), and on Windows: an installed and a
+**Still open:** S2 (the overlay painted with every frame, on painted outputs only: not Windows' default), S8's lack of a limit (each missing file is still looked for once), and on Windows: an installed and a
 portable copy share the pipe, VLC options aren't checked as they are typed, and uninstalling leaves the user's data.
+
+## Second pass
+
+Two more reviews, 2026-12-26, of everything after the first pass, the fixes themselves included. All of it was run
+unless it says otherwise.
+
+**Mistakes in the fixes, all put right (PR 5):**
+
+- A stream renewed as its link ran out was asked for with its old cookies and headers, and refused again.
+- An HLS playlist with a byte order mark before it no longer played (B16).
+- The proxy kept a stream for good where its cell closed while it was being served (B12).
+- `cookies.txt`'s temporary file, logins in it, stayed on disk where it couldn't be put in place (W14).
+- With a second GridPlayer open, each failed try to put the log away cost an older log (W13).
+- A synced clip under half a second stayed on "Ended" (B18).
+- One slow file held back what was known of the others in the List window (S5).
+- Changes made after a called-off Windows shutdown could go unasked about (W10, read only).
+
+**Faster (PR 5):**
+
+| What | Before | After |
+| --- | --- | --- |
+| A request to the stream proxy, on a connection kept | 44 ms | 1.6 ms |
+| 16 requests to it at once, the slowest | 1,050 ms | 75 ms |
+| 16 HLS links resolved at once (S4's one table) | 365 ms | 112 ms |
+| A move of the mouse over 16 cells | 0.25 ms | 0.14 ms |
+
+The second and third are the reviewer's figures.
+
+**Better for plugins (PR 5):** a cell says which plugin failed, where and why, and what a plugin logs is in the log.
+
+**For the owner to decide:**
+
+- **P1.** A playlist opened while a drive is away leaves those videos out, with only a line in the log, and saving it then
+  loses them for good (`models/playlist.py:446`). Written down as intended. They could stay, saying they aren't there.
+- **P2.** yt-dlp's own plugins work already, from its own folder, and run whatever "Use my Streamlink plugins" says.
+
+**Still open:**
+
+- S2: keeping the overlay as one picture took away 65-90% of its cost with controls. A prototype worked but for the
+  spinner. Nothing for Windows' default.
+- VLC Hardware on Linux: closing a cell that waits for another to load holds the app for up to 5 s.
+- The first link of a run waits some 0.4 s for Streamlink and yt-dlp to be imported.
+- MPV: `_time_reads` ticks for paused videos. Shared: each cell's placement is worked out at every paint.
 
 ## Small things
 
