@@ -70,6 +70,7 @@ YT_DLP_USED: tuple[tuple[str, str | None], ...] = (
     ("yt_dlp", "DownloadError"),
     ("yt_dlp.version", "__version__"),
     ("yt_dlp.utils", "UnsupportedError"),
+    ("yt_dlp.utils", "UserNotLive"),
     ("yt_dlp.utils", "DownloadError"),
     ("yt_dlp.utils", "float_or_none"),
     ("yt_dlp.utils", "PagedList"),
