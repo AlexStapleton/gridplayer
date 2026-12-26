@@ -3,6 +3,14 @@ name: prerelease_github
 on:
   workflow_dispatch:
     inputs:
+      run_id:
+        description: 'Publish what an earlier run of this built, by the number in its address, and build nothing'
+        type: string
+        default: ''
+      mac:
+        description: 'Build for macOS as well: with no Mac free, it is waited for the better part of an hour'
+        type: boolean
+        default: true
       draft:
         description: 'Keep the pre-release as a draft, hidden until published by hand'
         type: boolean
@@ -35,54 +43,72 @@ env:
 # before this is started by hand
 jobs:
   build:
+    if: ${{ !inputs.run_id }}
     uses: ./.github/workflows/build.yml
     with:
       dev: true
+      # not given where a push started it
+      mac: ${{ github.event_name != 'workflow_dispatch' || inputs.mac }}
 
+  # of whatever was built: one system failing, or no machine free for it, keeps
+  # the others from nobody. A dry run goes as far as the notes
   prerelease:
     needs: [ build ]
-    if: ${{ !inputs.dry_run }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # the files and the jobs of an earlier run
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Extract unreleased changes
-        uses: ffurrer2/extract-release-notes@v3
         with:
-          prerelease: true
-          release_notes_file: unreleased.md
+          # what changed is told by the commits
+          fetch-depth: 0
 
-      - name: Compose release notes
+      - name: Find what was built
+        id: source
         env:
-          REF_NAME: ${{ github.ref_name }}
-          COMMIT_SHA: ${{ github.sha }}
-          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
-          BUILD_VERSION: ${{ needs.build.outputs.version }}
+          RUN_ID: ${{ inputs.run_id }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref_name }}
         run: |
-          last_release=$(grep -m1 -oP '^## \[\K[0-9][^]]*' CHANGELOG.md || true)
-          since=${last_release:+ since $last_release}
+          if [ -n "$RUN_ID" ]; then
+            if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "::error::Not the number of a run: $RUN_ID"
+              exit 1
+            fi
+
+            run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+
+            # any other's files may be from a pull request
+            if [[ "$(jq -r .path <<< "$run")" != .github/workflows/prerelease_github.yml* ]]; then
+              echo "::error::Run $RUN_ID is not one of this workflow"
+              exit 1
+            fi
+
+            SHA=$(jq -r .head_sha <<< "$run")
+            REF=$(jq -r .head_branch <<< "$run")
+            git cat-file -e "$SHA^{commit}" 2> /dev/null || git fetch -q origin "$SHA"
+          fi
+
+          # as scripts/stamp_dev_version.py stamps it
+          version=$(git show "$SHA:gridplayer/version.py" | sed -n 's/^__version__ = "\([0-9]*\.[0-9]*\.[0-9]*\).*"$/\1/p')
+          if [ -z "$version" ]; then
+            echo "::error::Cannot parse version"
+            exit 1
+          fi
+
           {
-            echo "Built from \`$REF_NAME\` at [\`${COMMIT_SHA::7}\`]($REPO_URL/commit/$COMMIT_SHA) on $(date -u +%F). Reports version \`$BUILD_VERSION\`."
-            echo
-            echo "> **Development build, not a stable release.** For everyday use grab the [latest release]($REPO_URL/releases/latest)."
-            echo ">"
-            echo "> It may change your settings and playlists in ways the stable release cannot read back. To keep them apart, use the Windows portable zip, or start it with \`--user-data-dir <folder>\`."
-            echo
-            if grep -q '^- ' unreleased.md; then
-              echo "## Changes$since"
-              echo
-              cat unreleased.md
-            else
-              echo "No changes recorded in the changelog$since."
-            fi
-            if [ -n "$last_release" ]; then
-              echo
-              echo "The changelog is updated now and then, see [all commits since $last_release]($REPO_URL/compare/v$last_release...$COMMIT_SHA) for the rest."
-            fi
-          } > release_notes.md
+            echo "run_id=${RUN_ID:-$GITHUB_RUN_ID}"
+            echo "sha=$SHA"
+            echo "ref=$REF"
+            echo "version=$version.dev.${SHA::7}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Load release binaries
         uses: actions/download-artifact@v8
@@ -90,19 +116,58 @@ jobs:
           pattern: release_dist_bin_*
           merge-multiple: true
           path: dist
+          run-id: ${{ steps.source.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Move ${{ env.PRERELEASE_TAG }} tag to current commit
+      - name: Check what there is
+        env:
+          RUN_ID: ${{ steps.source.outputs.run_id }}
         run: |
-          git tag -f "$PRERELEASE_TAG"
+          # kept before it was tried on other systems, unlike the rest
+          failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '[.jobs[] | select((.name | contains("check_appimage")) and .conclusion == "failure")] | length')
+          if [ "$failed" != 0 ]; then
+            echo "::warning::The x64 AppImage failed its check on other systems, left out"
+            rm -f dist/*-x86_64.AppImage*
+          fi
+
+          if [ -z "$(ls -A dist 2> /dev/null)" ]; then
+            echo "::error::Nothing was built"
+            exit 1
+          fi
+
+          ls -l dist
+
+      - name: Compose release notes
+        env:
+          REF_NAME: ${{ steps.source.outputs.ref }}
+          COMMIT_SHA: ${{ steps.source.outputs.sha }}
+          BUILD_VERSION: ${{ steps.source.outputs.version }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          BASE: origin/${{ github.event.repository.default_branch }}
+        run: |
+          upstream=$(gh api "repos/$GH_REPO" --jq '.parent.html_url // ""')
+
+          python3 scripts/prerelease_notes.py dist --sha "$COMMIT_SHA" --ref "$REF_NAME" \
+            --version "$BUILD_VERSION" --repo "$REPO_URL" --upstream "$upstream" \
+            --base "$BASE" > release_notes.md
+
+          cat release_notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Move ${{ env.PRERELEASE_TAG }} tag to the commit built
+        if: ${{ !inputs.dry_run }}
+        env:
+          COMMIT_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          git tag -f "$PRERELEASE_TAG" "$COMMIT_SHA"
           git push -f origin "refs/tags/$PRERELEASE_TAG"
 
       - name: Replace pre-release
+        if: ${{ !inputs.dry_run }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           # the version in it is what the app's update check reads
           # (gridplayer/utils/update_check.py)
-          TITLE: Development build (${{ needs.build.outputs.version }})
+          TITLE: Development build (${{ steps.source.outputs.version }})
           DRAFT: ${{ inputs.draft == true }}
         run: |
           if gh release view "$PRERELEASE_TAG" > /dev/null 2>&1; then

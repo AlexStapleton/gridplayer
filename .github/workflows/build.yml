@@ -7,6 +7,10 @@ on:
         description: 'Build a dev snapshot: stamp a .dev.<short sha> version into the app and name the files "dev"'
         type: boolean
         default: false
+      mac:
+        description: 'Build for macOS as well'
+        type: boolean
+        default: true
     outputs:
       version:
         description: 'Version the app was built with'
@@ -76,7 +80,10 @@ jobs:
 
   build_mac:
     needs: build_python
+    if: inputs.mac
     strategy:
+      # one failing leaves the other to a pre-release
+      fail-fast: false
       matrix:
         include:
           - arch: x64
@@ -251,6 +258,7 @@ jobs:
   build_appimage:
     needs: build_python
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: x64
