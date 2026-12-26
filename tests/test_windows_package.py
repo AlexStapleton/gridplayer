@@ -5,6 +5,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 sys.path.insert(0, str(SCRIPTS / "windows"))
@@ -68,3 +70,10 @@ def test_default_apps_is_pointed_at_what_the_app_opens():
 
     assert f'ValueData: "{capabilities}"' in registered
     assert f'Subkey: "{capabilities}"' in client
+
+
+@pytest.mark.parametrize("spec", ["pyinstaller_win.spec", "pyinstaller_mac.spec"])
+def test_streamlink_can_tell_its_list_of_plugins_is_its_own(spec):
+    """Without its metadata it loads every plugin for each session made."""
+
+    assert 'copy_metadata("streamlink")' in _read("pyinstaller", spec)

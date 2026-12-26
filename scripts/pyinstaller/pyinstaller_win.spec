@@ -79,6 +79,9 @@ add_data += [
 ]
 add_data += collect_data_files('streamlink.plugins', include_py_files=True)
 add_data += yt_dlp_metadata()
+# Streamlink checks its list of plugins against it, and without it loads every
+# plugin each time a session is made
+add_data += copy_metadata("streamlink")
 
 block_cipher = None
 
