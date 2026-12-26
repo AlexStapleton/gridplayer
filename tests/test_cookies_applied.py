@@ -119,6 +119,15 @@ class TestHandingThemToYtDlp:
 
         assert _values(store.jar) == {(".youtube.com", "SID"): "renewed"}
 
+    def test_a_file_in_use_does_not_fail_the_video(self, settings, store, monkeypatch):
+        def _in_use(*_args):
+            raise PermissionError(13, "The process cannot access the file")
+
+        monkeypatch.setattr(cookies_module, "put_in_place", _in_use)
+
+        with ytdl_cookies() as cookie_opts:
+            _refresh_like_yt_dlp(cookie_opts, "refreshed")
+
 
 class TestHandingThemToStreamlink:
     def test_a_session_gets_them(self, settings, store):

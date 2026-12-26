@@ -62,10 +62,10 @@ def _replace(path: Path, part: Path, data: bytes) -> None:
     with contextlib.suppress(OSError):
         shutil.copymode(path, part)
 
-    _put_in_place(part, path)
+    put_in_place(part, path)
 
 
-def _put_in_place(part: Path, path: Path) -> None:
+def put_in_place(part: Path, path: Path) -> None:
     """Windows refuses it while anything has the file open, which a virus
     scanner or OneDrive does for a moment: tried again for a while."""
 

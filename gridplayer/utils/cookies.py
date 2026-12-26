@@ -32,6 +32,7 @@ from pathlib import Path
 
 from gridplayer.settings import Settings
 from gridplayer.utils.app_dir import get_app_data_dir
+from gridplayer.utils.safe_write import put_in_place
 
 COOKIE_FILE_NAME = "cookies.txt"
 
@@ -316,13 +317,14 @@ class CookieStore:
             self._stamp = None
 
     def _write(self, jar: CookieJar) -> None:
-        tmp_path = self._path.with_name(f"{self._path.name}.tmp")
+        # two GridPlayers can be writing theirs at once
+        tmp_path = self._path.with_name(f"{self._path.name}.{os.getpid()}.tmp")
 
         self._path.parent.mkdir(parents=True, exist_ok=True)
 
         jar.save_path(tmp_path)
 
-        tmp_path.replace(self._path)
+        put_in_place(tmp_path, self._path)
 
         # a write of our own is never missed, whatever the clock says
         self._jar = jar
@@ -470,7 +472,11 @@ def ytdl_cookies():
         handed_back = buffer.getvalue()
 
         if Settings().get("cookies/allow_update"):
-            cookie_store().merge(handed_back, given=given)
+            try:
+                cookie_store().merge(handed_back, given=given)
+            except OSError as e:
+                # the video plays without them kept
+                _log.warning(f"Could not keep the cookies refreshed: {e}")
 
         if _has_youtube_login(jar) and not _has_youtube_login(
             _cookies_from_dump(handed_back)
