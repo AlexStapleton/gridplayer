@@ -111,7 +111,7 @@ def extract_mime_list(dnd_data: QMimeData) -> MediaList | None:
         return None
 
 
-def extract_mime_uris(dnd_data: QMimeData) -> list[str]:
+def extract_mime_uris(dnd_data: QMimeData | None) -> list[str]:
     return [uri for uri in _mime_uris(dnd_data) if _is_playable_uri(uri)]
 
 
@@ -121,7 +121,7 @@ _PLAYABLE_KEPT_S = 1.0
 _last_asked: tuple[list[str], bool, float] | None = None
 
 
-def has_playable_uris(dnd_data: QMimeData) -> bool:
+def has_playable_uris(dnd_data: QMimeData | None) -> bool:
     """Whether there is any to play, looked for no further than the first: each
     can be a while away on a network drive."""
 
@@ -142,7 +142,11 @@ def has_playable_uris(dnd_data: QMimeData) -> bool:
     return is_any
 
 
-def _mime_uris(dnd_data: QMimeData) -> list[str]:
+def _mime_uris(dnd_data: QMimeData | None) -> list[str]:
+    # the clipboard can be nobody's to read for a moment, or not there at all
+    if dnd_data is None:
+        return []
+
     uris = []
 
     if dnd_data.hasUrls():

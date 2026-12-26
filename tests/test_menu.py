@@ -1,11 +1,13 @@
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QMenu
 
 from gridplayer.params.menu import SECTIONS
 from gridplayer.params.static import GridMode, SeekSyncMode
 from gridplayer.player.managers.menu import MenuManager
+from gridplayer.widgets.custom_menu import CustomMenu
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -115,3 +117,13 @@ def test_sync_offset_grayed_out_unless_seeks_go_by_the_time(mode, is_enabled):
     manager._add_submenu(("Offset",), menu)
 
     assert menu.actions()[-1].isEnabled() == is_enabled
+
+
+def test_a_menu_is_a_popup_with_no_frame_or_shadow():
+    """Its flags are set without its window being readied for them anew."""
+
+    flags = CustomMenu().windowFlags()
+
+    assert flags & Qt.WindowType.Popup == Qt.WindowType.Popup
+    assert flags & Qt.WindowType.FramelessWindowHint
+    assert flags & Qt.WindowType.NoDropShadowWindowHint

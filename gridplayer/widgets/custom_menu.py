@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PyQt6.QtGui import (
     QColor,
@@ -71,7 +73,9 @@ class CustomMenu(QMenu):
         self.setStyle(style)
         self.setStyleSheet(_get_theme_style())
 
-        self.setWindowFlags(
+        # not setWindowFlags, which readies a window for them anew: there is
+        # none yet, and a menu is made of ninety of these each time it opens
+        self.overrideWindowFlags(
             self.windowFlags()
             | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.NoDropShadowWindowHint
@@ -311,10 +315,14 @@ def _draw_tick(painter, center, box, stroke, color):
 
 
 def _get_theme_style():
-    colors = current_colors()
+    return _style_of(tuple(current_colors().items()))
+
+
+@lru_cache(maxsize=2)
+def _style_of(colors: tuple[tuple[str, str], ...]) -> str:
     style = MENU_STYLE
 
-    for c_key, c_value in colors.items():
+    for c_key, c_value in colors:
         style = style.replace(f"{{{c_key}}}", c_value)
 
     return style.replace("{icon_size}", str(ICON_SIZE))

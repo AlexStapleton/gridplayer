@@ -203,6 +203,12 @@ class TestWhetherAnyPlays:
 
         assert len(looked) == 10
 
+    def test_no_clipboard_is_nothing_to_play(self):
+        """What Qt gives where it can't be read: the menu raised on it."""
+
+        assert not has_playable_uris(None)
+        assert extract_mime_uris(None) == []
+
     def test_other_files_are_asked_anew(self, tmp_path):
         (tmp_path / "a.mp4").touch()
 
