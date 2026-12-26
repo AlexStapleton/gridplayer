@@ -327,8 +327,9 @@ class SyncControl(VideoBlockPart):
             # clear of where it is held, not only up to it: caught up, it was
             # held for a time a little ahead of the clock's, which would have
             # let it go again at once
-            end_ms = self._block.video_driver.length - END_HOLD_MS
-            if target_ms <= end_ms - CATCH_UP_MS:
+            end_ms = max(0, self._block.video_driver.length - END_HOLD_MS)
+            # no more than half of what there is before it, for a short clip
+            if target_ms <= end_ms - min(CATCH_UP_MS, end_ms // 2):
                 self.go_to(shared_ms)
             else:
                 self._tell(0)
