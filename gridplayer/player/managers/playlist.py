@@ -1,4 +1,5 @@
 import weakref
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from gridplayer.playlist_settings import (
 )
 from gridplayer.settings import Settings
 from gridplayer.utils.files import get_playlist_path
+from gridplayer.utils.network_drive import FileLook
 from gridplayer.utils.qt import is_modal_open, translate
 from gridplayer.version import __display_name__
 
@@ -88,6 +90,8 @@ class PlaylistManager(ManagerBase):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+
+        self._file_look = FileLook(self)
 
         self._ctx.is_shuffle_on_load = Settings().get("playlist/shuffle_on_load")
 
@@ -172,9 +176,16 @@ class PlaylistManager(ManagerBase):
 
         path = Path(last_playlist)
 
+        self._file_look.look(path, Path.is_file, partial(self._restore, path))
+
+    def _restore(self, path: Path, is_there: bool) -> None:
         # a drive that isn't there today is no reason for an error on start
-        if not path.is_file():
+        if not is_there:
             self._log.info(f"Last playlist not found: {path}")
+            return
+
+        # opened while it was looked for
+        if self._saved_playlist_path is not None or self._ctx.video_blocks:
             return
 
         Settings().set("last_playlist", "")
