@@ -727,7 +727,9 @@ class _Settings:
         res_list = []
 
         self.settings.beginGroup(setting)
-        res_list.extend(self.settings.value(key) for key in self.settings.childKeys())
+        # by number: as text, 10 comes before 2
+        keys = [key for key in self.settings.childKeys() if key.isdecimal()]
+        res_list.extend(self.settings.value(key) for key in sorted(keys, key=int))
         self.settings.endGroup()
 
         return setting_type(res_list)
