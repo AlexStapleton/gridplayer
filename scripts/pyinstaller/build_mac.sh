@@ -160,6 +160,10 @@ if [ ! -d "$VLC_EMBED_SRC" ]; then
     cp -a "$VLC_SRC/lib" "$VLC_EMBED_SRC"
     cp -a "$VLC_SRC/plugins" "$VLC_EMBED_SRC"
 
+    # Headphones, on both players: without it surround plays as the plain mix
+    mkdir -p "$VLC_EMBED_SRC/share"
+    cp -a "$VLC_SRC/share/hrtfs" "$VLC_EMBED_SRC/share"
+
     #mkdir -p "$VLC_EMBED_SRC/plugins"
     #while IFS= read -r plugin_file; do
     #    cp "$VLC_SRC/plugins/$plugin_file" "$VLC_EMBED_SRC/plugins" || true

@@ -23,6 +23,8 @@ ArchitecturesAllowed={INNO_ARCH}
 ArchitecturesInstallIn64BitMode={INNO_ARCH}
 SourceDir={APP_SRC}
 ChangesAssociations=yes
+; Qt's own: Windows 10 1809
+MinVersion=10.0.17763
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

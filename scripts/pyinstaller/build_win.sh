@@ -116,6 +116,9 @@ if [ ! -d "$VLC_EMBED_SRC" ]; then
 
     cp -a "$VLC_UNPACKED"/vlc-*/libvlc.dll "$VLC_EMBED_SRC"
     cp -a "$VLC_UNPACKED"/vlc-*/libvlccore.dll "$VLC_EMBED_SRC"
+
+    # Headphones, on both players: without it surround plays as the plain mix
+    cp -a "$VLC_UNPACKED"/vlc-*/hrtfs "$VLC_EMBED_SRC"
 fi
 
 if [ ! -d "$DIST_DIR/$APP_NAME/libVLC" ]; then

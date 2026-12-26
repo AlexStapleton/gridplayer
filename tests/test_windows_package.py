@@ -77,3 +77,44 @@ def test_streamlink_can_tell_its_list_of_plugins_is_its_own(spec):
     """Without its metadata it loads every plugin for each session made."""
 
     assert 'copy_metadata("streamlink")' in _read("pyinstaller", spec)
+
+
+@pytest.mark.parametrize(
+    ("script", "place"),
+    [("build_win.sh", '/hrtfs "$VLC_EMBED_SRC"'), ("build_mac.sh", "share/hrtfs")],
+)
+def test_headphones_have_the_file_they_need(script, place):
+    assert place in _read("pyinstaller", script)
+
+
+def test_any_number_of_files_can_be_opened_together():
+    """Past 15 Windows leaves the item out of the menu, unless told."""
+
+    block = associations.generate_ext_block(
+        "mp4", "Video", is_multiselect=True, is_new_ext=False
+    )
+    told = [line for line in block.splitlines() if "MultiSelectModel" in line]
+
+    assert any(r"SystemFileAssociations\.mp4\shell\GridPlayer" in t for t in told)
+    assert any(r"GridPlayer.mp4\shell\open" in line for line in told)
+
+
+def test_a_playlist_opens_with_the_app():
+    block = associations.generate_ext_block(
+        "gpls", "Playlist", is_multiselect=False, is_new_ext=True
+    )
+    own = next(line for line in block.splitlines() if r'Classes\.gpls"' in line)
+
+    assert 'ValueData: "GridPlayer.gpls"' in own
+
+
+def test_every_registry_line_is_whole():
+    """Only Windows can read them for real: each at least closes its quotes."""
+
+    lines = associations.generate_client_block().splitlines()
+    lines += associations.generate_ext_block("mp4", "Video", True, True).splitlines()
+
+    for line in lines:
+        assert line.startswith(("Root: HKA; ", "Root: HKCR; "))
+        assert line.count('"') % 2 == 0
+        assert "{app}" in line or "{" not in line

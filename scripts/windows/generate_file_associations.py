@@ -16,6 +16,13 @@ MULTISELECT_KEY = (
         ' ValueType: string; ValueName: "MultiSelectModel";'
         r' ValueData: "Player"'
     ),
+    # and for "Play with", which Windows hides past 15 files otherwise
+    (
+        "Root: HKCR;"
+        r' Subkey: "SystemFileAssociations\.{APP_EXT}\shell\{APP_NAME}";'
+        ' ValueType: string; ValueName: "MultiSelectModel";'
+        r' ValueData: "Player"'
+    ),
 )
 
 NEW_EXT_TEMPLATE = (
@@ -29,7 +36,8 @@ NEW_EXT_TEMPLATE = (
         "Root: HKA;"
         r' Subkey: "Software\Classes\.{APP_EXT}";'
         ' ValueType: string; ValueName: "";'
-        ' ValueData: ""; Flags: uninsdeletekey'
+        # the app's own kind of file: nobody else's to open
+        ' ValueData: "{APP_NAME}.{APP_EXT}"; Flags: uninsdeletekey'
     ),
 )
 
@@ -105,6 +113,19 @@ MEDIA_CLIENT = (
         r' Subkey: "Software\Classes\Applications\{APP_NAME}.exe";'
         ' ValueType: string; ValueName: "";'
         ' ValueData: ""; Flags: uninsdeletekey'
+    ),
+    (
+        "Root: HKA;"
+        r' Subkey: "Software\Classes\Applications\{APP_NAME}.exe\shell\open\command";'
+        ' ValueType: string; ValueName: "";'
+        r' ValueData: """{{app}}\{APP_NAME}.exe"" ""%1"""'
+    ),
+    # Win+R
+    (
+        "Root: HKA;"
+        r' Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\{APP_NAME}.exe";'
+        ' ValueType: string; ValueName: "";'
+        r' ValueData: "{{app}}\{APP_NAME}.exe"; Flags: uninsdeletekey'
     ),
     (
         "Root: HKA;"
