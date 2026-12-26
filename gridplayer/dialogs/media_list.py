@@ -395,7 +395,16 @@ class ListItemsModel(QAbstractTableModel):
 
         self._refresh_all()
 
-    def set_items(self, items: tuple[ListItem, ...], base: Path | None):
+    def set_items(self, items: tuple[ListItem, ...], base: Path | None) -> bool:
+        """Whether the rows are other ones now. The same ones, one's length
+        learned say, are only told to be drawn again: what is picked, where
+        the list is scrolled to and a name being typed stay as they are."""
+
+        if self._is_same_rows(items, base):
+            self._items = items
+            self._refresh_all()
+            return False
+
         self.beginResetModel()
         self._items = items
         self._base = base
@@ -403,18 +412,34 @@ class ListItemsModel(QAbstractTableModel):
         self._rows_by_key = None
         self.endResetModel()
 
+        return True
+
+    def _is_same_rows(self, items: tuple[ListItem, ...], base: Path | None) -> bool:
+        # filtered, what changed of an item can take it out of sight
+        return (
+            not self.is_filtered
+            and base == self._base
+            and len(items) == len(self._items)
+            and all(
+                new.key == old.key for new, old in zip(items, self._items, strict=True)
+            )
+        )
+
     def set_here(self, key: int | None):
         self._here_key = key
         self._refresh_all()
 
-    def set_missing(self, key: str, is_missing: bool):
-        if is_missing == (key in self._missing):
+    def set_missing(self, found: dict[str, bool]):
+        """Which files are missing, of those looked for, by their keys."""
+
+        missing = {key for key, is_missing in found.items() if is_missing}
+        before = self._missing & found.keys()
+
+        if missing == before:
             return
 
-        if is_missing:
-            self._missing.add(key)
-        else:
-            self._missing.discard(key)
+        self._missing -= before
+        self._missing |= missing
 
         self._refresh_all()
 
@@ -822,6 +847,14 @@ class _RowDelegate(QStyledItemDelegate):
         # framed, where Qt's own has none and a background of its own the
         # width of the text: a box laid over the row rather than a line in it
         return QLineEdit(parent)
+
+    def setEditorData(self, editor, index):
+        # asked for again each time the rows are drawn again: a name being
+        # typed is the user's by then
+        if isinstance(editor, QLineEdit) and editor.isModified():
+            return
+
+        super().setEditorData(editor, index)
 
     def updateEditorGeometry(self, editor, option, index):
         rect = option.rect
@@ -2099,11 +2132,12 @@ class MediaListDialog(QDialog):
             picked = self._picked_keys()
             current = self._current_key()
 
-            self._model.set_items(media_list.items, base)
+            is_reset = self._model.set_items(media_list.items, base)
             self._fill_groups(media_list)
             self._check_files(media_list)
 
-            self._pick_keys(picked, current_key=current)
+            if is_reset:
+                self._pick_keys(picked, current_key=current)
 
         self._model.set_linked(media_list.is_linked)
         self._list.empty_txt = _empty_txt(media_list)
@@ -2309,10 +2343,12 @@ class MediaListDialog(QDialog):
         self._show_source()
         self._show_count_unless_saying()
 
-    def _on_checked(self, key: str, is_there: bool):
-        self._model.set_missing(key, not is_there)
+    def _on_checked(self, found: dict[str, bool]):
+        self._model.set_missing({key: not is_there for key, is_there in found.items()})
 
     def _check_files(self, media_list: MediaList):
+        paths = {}
+
         for item in media_list.items:
             if not isinstance(item.uri, Path):
                 continue
@@ -2321,7 +2357,9 @@ class MediaListDialog(QDialog):
 
             if key not in self._files_asked:
                 self._files_asked.add(key)
-                self._checks.check(key, item.uri)
+                paths[key] = item.uri
+
+        self._checks.check(paths)
 
     def _fill_groups(self, media_list: MediaList):
         counts = Counter(item.group or "" for item in media_list.items)
