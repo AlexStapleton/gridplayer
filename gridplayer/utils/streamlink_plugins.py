@@ -8,6 +8,7 @@ Streamlink can load a folder too, but stops at the first file with an error in
 it, and runs every file again for each session.
 """
 
+import hashlib
 import logging
 import sys
 import threading
@@ -143,7 +144,11 @@ def argument_defaults(plugin_class: type["Plugin"]) -> dict | None:
     }
 
 
-def _plugin_files() -> dict[Path, tuple[int, int]]:
+def _plugin_files() -> dict[Path, bytes]:
+    """The files there, each with what tells its text from another: when it was
+    written and its size don't, for two edits a moment apart on Windows, whose
+    files are dated by a clock that ticks 64 times a second."""
+
     found = {}
 
     try:
@@ -156,11 +161,9 @@ def _plugin_files() -> dict[Path, tuple[int, int]]:
             continue
 
         try:
-            stat = path.stat()
+            found[path] = hashlib.sha256(path.read_bytes()).digest()
         except OSError:
             continue
-
-        found[path] = stat.st_mtime_ns, stat.st_size
 
     return found
 
