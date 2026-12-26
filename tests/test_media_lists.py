@@ -298,10 +298,11 @@ class TestACellWhoseFileIsGone:
 
     def test_in_a_playlist_of_the_old_kind(self, tmp_path):
         path = tmp_path / "p.gpls"
-        path.write_text("#GRIDPLAYER\n#V0:{}\n/not/there.mp4\nno video\n")
+        gone = tmp_path / "gone.mp4"
+        path.write_text(f"#GRIDPLAYER\n#V0:{{}}\n{gone}\nno video\n")
 
         (video,) = Playlist.read(path).videos
-        assert video.uri == Path("/not/there.mp4").absolute()
+        assert video.uri == gone
 
     def test_no_file_is_looked_for(self, tmp_path, monkeypatch):
         """On a drive that is away each took half a minute."""
