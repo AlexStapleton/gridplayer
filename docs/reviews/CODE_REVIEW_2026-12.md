@@ -40,7 +40,7 @@ Timings were taken on a busy 4-core Linux container. They compare with each othe
 **B1.** `write_text` emptied the file before the new text was written, or even encoded. A name that isn't UTF-8 (Linux,
 old zips) raised a `UnicodeEncodeError`, which nothing caught: the playlist was left at 0 bytes and the app closed. A
 full disk or a crash halfway lost it too. Now `utils/safe_write.py` writes beside the file and puts it in place, and such
-names are written as JSON escapes, which read back the same, in older versions too.
+names are written as JSON escapes, which read back the same, in older versions too. (W14 for Windows.)
 
 **B2.** A bare Streamlink session followed links no plugin knows: no proxy, forced IPv4, user agent or cookies. The site
 saw the real address. Now it's found out while resolving, with the configured session, and asked once instead of twice.
@@ -112,7 +112,7 @@ by age: a paused video can ask for a segment hours later.
   `HLSProxy` uses it. Reported: 0.52 s for 2000 segments, against 7 ms.
 - **S4.** The resolver, `stream_detect.py`, `stream_proxy/session.py`, `network.py`, `add_videos.py`. Pass
   `plugins_builtin=False` where no plugin is looked up, and share one table for the rest. The packages may load all 135
-  plugins each time: see the Windows section. `Streamlink.resolve_url` is an `lru_cache` that holds its session, up to
+  plugins each time: see W9. `Streamlink.resolve_url` is an `lru_cache` that holds its session, up to
   128 of them. Since B2 the resolver makes one session fewer.
 - **S5.** Reported: 0.5 s to open with 20,000 files, 3.6 s with 100,000. Check the rows in view, as thumbnails do.
 - **S6.** Every drag-move, and twice for a menu, though only yes or no is wanted. Stop at the first that plays, and keep
@@ -168,7 +168,86 @@ Each of these looks odd and is on purpose, or was measured and isn't worth it:
 
 ## Windows
 
-The review of the Windows code is under way; its findings go here.
+Read on Linux, with the sources of Qt, Inno Setup, VLC, mpv, PyInstaller and Python beside it. **Nothing here was run on
+Windows**: *Try* says how to see it on a PC. W1 to W9 were read a second time.
+
+| # | What | Where | Size | Status |
+| --- | --- | --- | --- | --- |
+| W1 | A file dropped from Explorer with Shift held can be deleted | `managers/drag_n_drop.py:346, 370` | Small | open |
+| W2 | The installer leaves an old `GridPlayer.exe` and libmpv in place | `scripts/windows/installer.iss:31` | Small | open |
+| W3 | The package lacks VLC's picture and deinterlace filters | `scripts/pyinstaller/build_win.sh:105` | Small | open |
+| W4 | The screen saver can stay off after the videos, or the app, are gone | `video_blocks.py:1086`, `keepawake.py` | Small | open |
+| W5 | Playlist icon and "Default apps" point at the wrong places | `generate_file_associations.py:72, 99` | Small | open |
+| W6 | Upgrades leave old files, and an old yt-dlp version is read | `installer.iss`, `ytdlp_update.py:922` | Small | open |
+| W7 | No start while another user, or a copy run as admin, has it open | `single_instance.py:13, 174` | Small | open |
+| W8 | Backslashes in "VLC options" are eaten; a bad option can hang the app | `vlc_player/instance.py:381` | Small to medium | open |
+| W9 | The package loads all of Streamlink's plugins for each session | `pyinstaller_win.spec:81`, `_mac.spec:89` | Small | open |
+| W10 | Shutting Windows down with unsaved changes loses them | `managers/window_state.py:87, 175` | Medium | open |
+| W11 | The folder of the first video opened stays in use | `__main__.py`, `single_instance.py:175` | Small | open |
+| W12 | "Headphones" does nothing in the package | `build_win.sh` | Small | open |
+| W13 | A second GridPlayer stops the log, with rotation on | `utils/log_config.py` | Small | open |
+| W14 | Files put in place don't wait for a virus scanner or OneDrive | `cache.py:216`, `cookies.py:318`, `safe_write.py` | Small | partly |
+| W15 | Many files opened at once start a process each; the menu item stops at 15 | `generate_file_associations.py` | Small | open |
+| W16 | CI doesn't run the installer or an upgrade | `.github/workflows/build.yml` | Medium | open |
+
+- **W1.** Holding Shift is the app's own key for replacing what plays. Qt then proposes a move, the window accepts it as
+  such, and Explorer is told the files were moved, which has it delete them. The List window guards against just this
+  (`dialogs/media_list.py:1353`) and has a test to copy. Take a copy or a link for anything that isn't a cell, but go on
+  reading `proposedAction()` first: GNOME tells of Shift by it. *Try:* Shift-drag a junk video onto a cell, then look in
+  its folder.
+- **W2.** No `ignoreversion`, so a file of the same version is skipped. libmpv always says 2.0.0.0, and `GridPlayer.exe`,
+  which holds all the app's Python, says only X.Y.Z. A build of a fork installed over 0.7.0 runs the old code. *Until
+  then:* uninstall first, or use the portable zip. *Try:* install with `/LOG=setup.log`, look for "Same version".
+- **W3.** Only `transform`, `blend` and `scale` are copied. The app asks for `adjust`, `sharpen`, `sepia`, `posterize`,
+  `invert`, `grain`, `croppadd` and `deinterlace` too. VLC drivers only; MPV is the default. *Try:* VLC Software,
+  Brightness.
+- **W4.** The count of playing videos isn't told when a cell is closed or the app quits. The screen saver was turned off
+  for the whole session, so it stays off until you log off. The first half is on every system. *Try:* a 1-minute screen
+  saver, play, quit, wait.
+- **W5.** `{app}\lib\mime.ico` is `{app}\_internal\mime.ico` since PyInstaller 6, and `RegisteredApplications` has to
+  name the `\Capabilities` key.
+- **W6.** Take out `_internal`, `libVLC`, `libmpv` and `lib` before installing, never `{app}` itself, which may hold
+  `portable_data`. Take the highest version found in `_distribution`: an unzipped portable has the same trouble.
+- **W7.** One pipe name for the whole PC, and a `PermissionError` nobody catches before there is a window. Put the user in
+  the name, catch `OSError`, start on its own then. An installed and a portable copy share the pipe too.
+- **W8.** `shlex.split` turns `C:\temp\vlc.log` into `C:tempvlc.log`, and raises on a quoted folder ending in `\` (both
+  run). If VLC can't start with the options, single-process drivers wait for ever, on every system.
+- **W9.** Streamlink checks its list of plugins against its own metadata, which the specs don't copy, and loads all 135
+  without it. `copy_metadata("streamlink")` in both. This makes S4 much worse in the packages.
+- **W10.** The "save?" box opens once Windows is already ending the app. And a shutdown called off leaves `_is_quitting`
+  set: closing then quits rather than going to the tray.
+- **W11.** A USB stick can't be ejected while the app runs. Also, `gridplayer clip.mp4` typed in a terminal is looked for
+  in the running copy's folder, on every system. Make the arguments whole paths, then go to another folder.
+- **W12.** VLC's `hrtfs` folder isn't copied, and both players look for it there. Check the macOS script too.
+- **W14.** `safe_write.py` tries again for half a second now. The cache and the cookies don't yet: an update of yt-dlp
+  can be told as failed, and a link can fail for its cookies.
+
+**Small things on Windows**
+
+- Packaged, there is no console, and each log line raises and drops an error for it (`log_config.py:94`).
+- A log file that can't be opened stops the start (`init_log.py`): a portable copy in a read-only folder.
+- `single_instance.py:102` catches only `EOFError`: any other error of the pipe ends the listener.
+- A recent file or playlist on a network share that's gone is looked for on the interface's thread (`playlist.py:176`,
+  `recent_list.py:68`).
+- Uninstalling leaves `cookies.txt` with its logins, a downloaded yt-dlp and up to 1 GB of cache.
+- The installer has no `MinVersion` (Qt 6.12 needs Windows 10 1809), always needs admin rights, and has Inno's own icon.
+- `.gpls` has no default program; there is no `App Paths` entry, so Win+R `gridplayer` doesn't work.
+- "Play with GridPlayer" is on `.ts`, `.mod`, `.rec` and `.it`, and not on pictures.
+- Chocolatey: a portable upgrade likely fails (`Move-Item -Force` onto folders that exist), and upgrading ends a running
+  GridPlayer without asking.
+- `release_winget.yml` gives a token to somebody else's action at `@main`: pin it to a commit.
+- From source on Python 3.11 or 3.12, more than about 60 VLC processes break `connection.wait`.
+- `freeze_support()` comes after all the imports, so each VLC process loads them (a guess at the cost).
+- A screenshot named `COM¹` or `CONIN$` isn't seen as reserved.
+- A data or install folder with other than plain letters loses Headphones and MPV's shaders. Matters after W12.
+
+**Looked at and left alone:** DirectSound for VLC; VLC's log off for Hardware in one process; `TerminateProcess` at the
+end; the patches of VLC's waits and Qt's layered windows; MPV Direct's outputs started one at a time; the job object; the
+two DPI fixes; the tray icon's GUID; Chromium's cookies left out; the x64 installer refused on ARM; long paths.
+No console windows were found to flash.
+
+**Not covered:** HDR, several GPUs, remote desktop, screen readers, signing and SmartScreen, the contents of a built
+package, and most of the video parts, which were skimmed.
 
 ## Not covered
 
