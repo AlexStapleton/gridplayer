@@ -97,8 +97,8 @@ class TestTheBuildsShipWhatDrawsThem:
         "plugin",
         [
             "text_renderer",
-            "libblend_plugin.dll",
-            "libscale_plugin.dll",
+            # blend and scale
+            "plugins/video_filter",
             # libass lives in codec, and ass/ssa have no fallback without it
             "plugins/codec",
             # libxml, which ttml and usf are parsed with

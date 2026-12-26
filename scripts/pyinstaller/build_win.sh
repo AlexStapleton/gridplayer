@@ -102,15 +102,12 @@ if [ ! -d "$VLC_EMBED_SRC" ]; then
     cp -a "$VLC_UNPACKED"/vlc-*/plugins/d3d9 "$VLC_EMBED_SRC/plugins"
     cp -a "$VLC_UNPACKED"/vlc-*/plugins/d3d11 "$VLC_EMBED_SRC/plugins"
 
-    mkdir -p "$VLC_EMBED_SRC/plugins/video_filter"
-    cp "$VLC_UNPACKED"/vlc-*/plugins/video_filter/libtransform_plugin.dll "$VLC_EMBED_SRC/plugins/video_filter"
-
-    # Subtitles need both of these, and neither says so when it is missing:
-    # the track is decoded and selected, and nothing is ever drawn.
-    # blend composites the subpicture onto the frame, scale fits bitmap
-    # subtitles (DVD, PGS) to it.
-    cp "$VLC_UNPACKED"/vlc-*/plugins/video_filter/libblend_plugin.dll "$VLC_EMBED_SRC/plugins/video_filter"
-    cp "$VLC_UNPACKED"/vlc-*/plugins/video_filter/libscale_plugin.dll "$VLC_EMBED_SRC/plugins/video_filter"
+    # All of them: transform, the picture's settings and effects (adjust,
+    # sharpen, sepia, ...; see vlc_player/picture.py) and deinterlace. None
+    # says so when it is missing, the picture only stays as it was.
+    # Subtitles need two more: blend composites the subpicture onto the frame,
+    # scale fits bitmap subtitles (DVD, PGS) to it.
+    cp -a "$VLC_UNPACKED"/vlc-*/plugins/video_filter "$VLC_EMBED_SRC/plugins"
 
     # freetype draws the text ones
     cp -a "$VLC_UNPACKED"/vlc-*/plugins/text_renderer "$VLC_EMBED_SRC/plugins"
