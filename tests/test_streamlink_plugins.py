@@ -1,5 +1,6 @@
 """Streamlink plugins of the user's own, from a folder beside settings.ini."""
 
+import os
 import sys
 import threading
 
@@ -152,6 +153,17 @@ class TestLoading:
             assert made.get_title() == f"{title} high"
 
         assert [path.name for path in folder.iterdir()] == ["one.py"]
+
+    def test_an_edit_is_seen_whatever_its_date(self, add, folder):
+        """Windows dates two edits a moment apart the same."""
+
+        found = []
+        for title in ("One", "Two"):
+            add("one.py", title=title)
+            os.utime(folder / "one.py", (1, 1))
+            found.append(user_plugins())
+
+        assert found[0] is not found[1]
 
     def test_many_links_at_once_load_them_once(self, add):
         add("one.py")
