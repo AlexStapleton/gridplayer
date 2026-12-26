@@ -122,3 +122,30 @@ def test_one_that_breaks_off_is_not_the_end_of_listening():
 
     assert opened == [["a.mp4"]]
     assert clients == []
+
+
+class TestWithNoFolderForSockets:
+    """Started by sudo or cron, or in a container: the app ended there."""
+
+    def test_the_users_cache_has_it(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+        name = Path(single_instance._home_socket_name())
+
+        assert name.is_relative_to(tmp_path)
+        assert name.name == "gridplayer-fileopen.socket"
+
+    def test_or_the_home_folder(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        monkeypatch.setattr(single_instance.Path, "home", lambda: tmp_path)
+
+        assert Path(single_instance._home_socket_name()).is_relative_to(tmp_path)
+
+    def test_one_that_cannot_be_written_in_is_no_reason_not_to_start(self, monkeypatch):
+        def _not_ours():
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(single_instance.env, "IS_LINUX", True)
+        monkeypatch.setattr(single_instance, "_is_socket_working", _not_ours)
+
+        assert not single_instance.is_other_instance_running()

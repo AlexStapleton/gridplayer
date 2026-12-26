@@ -25,6 +25,15 @@ def _windows_pipe_name() -> str:
     return rf"\\.\pipe\gridplayer-fileopen-{user.hexdigest()[:16]}-{session.value}"
 
 
+def _home_socket_name() -> str:
+    """Where the system gives no folder for sockets: started by sudo or cron,
+    in a container, or with no session of its own."""
+
+    cache = os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache"
+
+    return str(Path(cache) / "gridplayer" / "gridplayer-fileopen.socket")
+
+
 if env.IS_WINDOWS:
     S_NAME, S_TYPE = _windows_pipe_name(), "AF_PIPE"
 elif env.IS_FLATPAK:
@@ -37,6 +46,8 @@ elif os.getenv("XDG_RUNTIME_DIR"):
         f"{os.environ['XDG_RUNTIME_DIR']}/gridplayer/gridplayer-fileopen.socket",
         "AF_UNIX",
     )
+else:
+    S_NAME, S_TYPE = _home_socket_name(), "AF_UNIX"
 
 if env.IS_MACOS:
     from Foundation import NSWorkspace
@@ -172,8 +183,13 @@ def _is_socket_working():
 def is_other_instance_running():
     global LISTENER
 
-    if env.IS_LINUX and _is_socket_working():
-        return True
+    try:
+        if env.IS_LINUX and _is_socket_working():
+            return True
+    except OSError as e:
+        # no folder for it that is ours to write in
+        logging.getLogger(__name__).warning(f"No single instance socket: {e}")
+        return False
 
     LISTENER = _init_listener()
 
