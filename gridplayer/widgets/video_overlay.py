@@ -1446,7 +1446,10 @@ class OverlayBlock(QWidget):
             return
 
         # nothing to fit in before the cell has a size, and a cell being made
-        # asks a dozen times: resizeEvent does it then
+        # asks a dozen times: only what is to be there at all, the room for it
+        # worked out by resizeEvent
+        for widget in self._fitted_controls():
+            widget.setVisible(self._is_shown(widget, set()))
         self.control_widget.setVisible(self._is_chrome_visible)
 
     @contextmanager
