@@ -112,7 +112,7 @@ from gridplayer.playlist_settings import PlaylistSettings
 from gridplayer.utils.error_txts import error_tag, read_error_txts
 from gridplayer.utils.excepthook import dragging
 from gridplayer.utils.file_checks import FileChecks
-from gridplayer.utils.files import extract_mime_uris
+from gridplayer.utils.files import extract_mime_uris, has_playable_uris
 from gridplayer.utils.item_info import may_be_looked_up
 from gridplayer.utils.list_errors import (
     ReadError,
@@ -677,7 +677,7 @@ class ListItemsModel(QAbstractTableModel):
         if data.hasFormat(KEYS_MIME):
             return not self.is_filtered
 
-        return bool(extract_mime_uris(data))
+        return has_playable_uris(data)
 
     def dropMimeData(self, data, action, row, column, parent):
         if parent.isValid():

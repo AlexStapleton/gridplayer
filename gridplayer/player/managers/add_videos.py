@@ -46,7 +46,7 @@ from gridplayer.player.managers.base import ManagerBase
 from gridplayer.playlist_settings import PlaylistSettings
 from gridplayer.settings import Settings
 from gridplayer.utils.drop_zone import DropZone, adds_to_list
-from gridplayer.utils.files import extract_mime_uris
+from gridplayer.utils.files import extract_mime_uris, has_playable_uris
 from gridplayer.utils.folder_navigator import scan_rules
 from gridplayer.utils.list_files import (
     LIST_FILE_EXT,
@@ -494,7 +494,7 @@ class AddVideosManager(ManagerBase):
         self.add_media(extract_mime_uris(QApplication.clipboard().mimeData()))
 
     def is_clipboard_full(self):
-        return bool(extract_mime_uris(QApplication.clipboard().mimeData()))
+        return has_playable_uris(QApplication.clipboard().mimeData())
 
     def add_media(self, uris, drop=None):
         """Put files, folders, list files and links into cells.

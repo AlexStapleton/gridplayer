@@ -1,4 +1,5 @@
 import logging
+import time
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -111,6 +112,37 @@ def extract_mime_list(dnd_data: QMimeData) -> MediaList | None:
 
 
 def extract_mime_uris(dnd_data: QMimeData) -> list[str]:
+    return [uri for uri in _mime_uris(dnd_data) if _is_playable_uri(uri)]
+
+
+# asked at every move of a drag, and twice for a menu: what was found is good
+# for as long
+_PLAYABLE_KEPT_S = 1.0
+_last_asked: tuple[list[str], bool, float] | None = None
+
+
+def has_playable_uris(dnd_data: QMimeData) -> bool:
+    """Whether there is any to play, looked for no further than the first: each
+    can be a while away on a network drive."""
+
+    global _last_asked
+
+    uris = _mime_uris(dnd_data)
+    now = time.monotonic()
+
+    if _last_asked is not None:
+        last_uris, was_any, asked_at = _last_asked
+
+        if uris == last_uris and now - asked_at < _PLAYABLE_KEPT_S:
+            return was_any
+
+    is_any = any(map(_is_playable_uri, uris))
+    _last_asked = uris, is_any, time.monotonic()
+
+    return is_any
+
+
+def _mime_uris(dnd_data: QMimeData) -> list[str]:
     uris = []
 
     if dnd_data.hasUrls():
@@ -124,21 +156,26 @@ def extract_mime_uris(dnd_data: QMimeData) -> list[str]:
         dnd_text = dnd_data.text().splitlines()
         uris = [line.strip() for line in dnd_text if line.strip()]
 
-    return _filter_uris(uris)
+    return uris
 
 
-def _filter_uris(uris: list[str]) -> list[str]:
-    # a folder is played as the list of what is in it
-    def _is_playable_file_or_folder(u: str) -> bool:
-        try:
-            path = Path(u)
-            if path.is_dir():
-                return True
-            return _is_known_file_name(path.name) and path.is_file()
-        except OSError:
-            return False
+def _is_playable_uri(uri: str) -> bool:
+    """A link, a file by its name, or a folder, which is played as the list of
+    what is in it."""
 
-    return [u for u in uris if is_url(u) or _is_playable_file_or_folder(u)]
+    if is_url(uri):
+        return True
+
+    try:
+        path = Path(uri)
+
+        # one name is most likely a file's: the disk asked once for it
+        if _is_known_file_name(path.name) and path.is_file():
+            return True
+
+        return path.is_dir()
+    except OSError:
+        return False
 
 
 def _is_known_file_name(name: str) -> bool:

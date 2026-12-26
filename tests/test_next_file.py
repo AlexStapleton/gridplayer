@@ -632,3 +632,30 @@ def test_without_subfolders_none_is_asked_whether_to_go_in(tmp_path, mocker):
 
     assert _names(scan) == ["a.mp4"]
     asked.assert_not_called()
+
+
+def test_the_keys_of_a_scan_are_those_of_its_files(tmp_path):
+    """Made as the folders are sorted, not from each path again."""
+
+    for name in ("10.mp4", "2.mp4", "b/1.mp4", "a 10/x.mp4", "a 2/c/y.mp4"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+
+    scan = scan_folder(tmp_path, is_recursive=True)
+
+    assert len(scan.files) == 5
+    assert scan.keys == tuple(order_key(path, tmp_path) for path in scan.files)
+
+
+def test_shuffling_a_list_all_gone_looks_for_each_once():
+    files = [Path(f"/gone/{n}.mp4") for n in range(3000)]
+    bag = ShuffleBag()
+    bag.sync("list", files, files[0])
+    looked = []
+
+    def _is_gone(path):
+        looked.append(path)
+        return False
+
+    assert bag.next(exists=_is_gone) is None
+    assert sorted(looked) == sorted(set(looked))

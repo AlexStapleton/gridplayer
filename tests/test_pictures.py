@@ -21,7 +21,7 @@ from gridplayer.params.static import (
 from gridplayer.player.managers.bookmarks import BookmarksRegistry
 from gridplayer.player.managers.lists import MediaListsRegistry
 from gridplayer.settings import Settings
-from gridplayer.utils.files import _filter_uris
+from gridplayer.utils.files import _is_playable_uri
 from gridplayer.utils.pictures import (
     PictureError,
     ReadPicture,
@@ -121,7 +121,7 @@ def test_qt_is_not_given_apng_or_links():
 def test_a_picture_dropped_is_taken(tmp_path):
     path = _picture(tmp_path / "a.jpg", 16, 16)
 
-    assert _filter_uris([str(path)]) == [str(path)]
+    assert _is_playable_uri(str(path))
 
 
 # read_picture

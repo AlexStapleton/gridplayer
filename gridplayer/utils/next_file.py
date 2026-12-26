@@ -263,22 +263,30 @@ def scan_folder(
     rules = rules or ScanRules()
 
     files: list[Path] = []
+    # each made once, as its folder is sorted: see order_key
+    keys: list[tuple] = []
     budget = _Budget(rules.max_entries)
 
     # depth first, a folder's subfolders put on in reverse so the first of
     # them is the next one looked into
-    folders = [root]
+    folders: list[tuple[Path, tuple]] = [(root, ())]
     seen = set()
 
     while folders and not budget.is_spent:
-        folder = folders.pop()
+        folder, folder_key = folders.pop()
 
         folder_files, subfolders = _folder_entries(
             folder, rules, seen, is_recursive, budget
         )
 
-        files.extend(folder_files)
-        folders.extend(reversed(subfolders))
+        for key, name in folder_files:
+            files.append(folder / name)
+            keys.append((*folder_key, (_FILE, key)))
+
+        folders.extend(
+            (folder / name, (*folder_key, (_FOLDER, key)))
+            for key, name in reversed(subfolders)
+        )
 
         if progress is not None:
             try:
@@ -289,7 +297,7 @@ def scan_folder(
     return FolderScan(
         root=root,
         files=tuple(files),
-        keys=tuple(order_key(file_path, root) for file_path in files),
+        keys=tuple(keys),
         is_truncated=budget.is_spent or bool(folders),
     )
 
@@ -318,8 +326,9 @@ class _Budget:
 
 def _folder_entries(
     folder: Path, rules: ScanRules, seen: set, is_recursive: bool, budget: _Budget
-) -> tuple[list[Path], list[Path]]:
-    """A folder's media files and the subfolders to look into, each sorted.
+) -> tuple[list[tuple[tuple, str]], list[tuple[tuple, str]]]:
+    """The names of a folder's media files and of the subfolders to look into,
+    each sorted, with the key it is sorted by.
 
     Without subfolders, a folder is never asked whether it is one to go
     into: a folder named like a video is not a file either way.
@@ -344,10 +353,12 @@ def _folder_entries(
     except OSError:
         return [], []
 
-    files.sort(key=natural_key)
-    subfolders.sort(key=natural_key)
+    return _sorted_names(files), _sorted_names(subfolders)
 
-    return [folder / name for name in files], [folder / name for name in subfolders]
+
+def _sorted_names(names: list[str]) -> list[tuple[tuple, str]]:
+    # no two keys are ever equal
+    return sorted((natural_key(name), name) for name in names)
 
 
 def _is_file(entry: os.DirEntry) -> bool:
@@ -489,8 +500,20 @@ class ShuffleBag:
         avoid = frozenset(avoid)
         current = self._played[-1] if self._played else None
 
+        # taken out of the known ones together, however this ends: one by one,
+        # a list whose drive is gone took time that grew with its square
+        gone = set()
+
+        try:
+            return self._next_there(avoid, current, exists, gone)
+        finally:
+            if gone:
+                self._known -= gone
+
+    def _next_there(self, avoid, current, exists, gone: set[Path]) -> Path | None:
         while True:
             if not self._pending:
+                self._known -= gone
                 self._start_over(current)
 
             if not self._pending:
@@ -502,6 +525,7 @@ class ShuffleBag:
                 # every one still to come is open elsewhere: the next order
                 # starts now, with those still owed first in it
                 owed = self._pending
+                self._known -= gone
                 self._start_over(current, owed=owed)
                 self._pending = owed + self._pending
 
@@ -516,7 +540,7 @@ class ShuffleBag:
                 self._push_played(file_path)
                 return file_path
 
-            self._known = self._known - {file_path}
+            gone.add(file_path)
 
     def previous(self, exists: Callable[[Path], bool] = Path.is_file) -> Path | None:
         """The one played before this one that is still there, None where

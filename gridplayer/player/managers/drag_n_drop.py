@@ -24,6 +24,7 @@ from gridplayer.utils.files import (
     extract_mime_uris,
     extract_mime_video,
     get_playlist_path,
+    has_playable_uris,
     mime_has_video,
 )
 from gridplayer.utils.keymap import drop_switch_modifier
@@ -364,7 +365,7 @@ class DragNDropManager(ManagerBase):
 
     def _accept_drag(self, event):
         drag_data = event.mimeData()
-        if not extract_mime_uris(drag_data) and not mime_has_video(drag_data):
+        if not mime_has_video(drag_data) and not has_playable_uris(drag_data):
             return False
 
         _accept_unmoved(event)
