@@ -1,4 +1,5 @@
 import sys
+from contextlib import contextmanager
 from enum import Enum, auto
 
 from PyQt6.QtCore import (
@@ -267,6 +268,8 @@ class OverlayBlock(QWidget):
         # whether that still has a time to pause: Play/Pause shown for it
         self._is_still_pausable = False
         self._volume_button_wanted = True
+        # see _fitted_once
+        self._fits_put_off = 0
         self._cell_size_wanted = False
         self._cell_size_picker_wanted = False
         self._tile_buttons_wanted = False
@@ -582,9 +585,9 @@ class OverlayBlock(QWidget):
             0, self.height() - SEEK_LINE_BAND_PX, self.width(), SEEK_LINE_BAND_PX
         )
 
-        self._sync_progress_label()
-        self._sync_cell_size_buttons()
-        self._fit_controls()
+        with self._fitted_once():
+            self._sync_progress_label()
+            self._sync_cell_size_buttons()
 
     @property
     def layout_shown(self) -> OverlayLayout:
@@ -1168,10 +1171,12 @@ class OverlayBlock(QWidget):
 
     def set_is_chrome_visible(self, visible: bool):
         self._is_chrome_visible = visible
-        self._fit_controls()
-        self._sync_border()
-        self._sync_spinner()
-        self._sync_bottom_bar()
+
+        with self._fitted_once():
+            self._sync_border()
+            self._sync_spinner()
+            self._sync_bottom_bar()
+
         self.update()
 
     def apply_rules(self, rules: OverlayRules):
@@ -1394,8 +1399,9 @@ class OverlayBlock(QWidget):
             )
         )
 
-        self._sync_volume_chrome()
-        self._sync_progress_label()
+        with self._fitted_once():
+            self._sync_volume_chrome()
+            self._sync_progress_label()
 
     def _sync_progress_label(self):
         too_narrow_to_fit = 250
@@ -1430,7 +1436,24 @@ class OverlayBlock(QWidget):
 
     def _set_wanted(self, *wanted: tuple[QWidget, bool]):
         self._wanted.update(wanted)
-        self._fit_controls()
+
+        if not self._fits_put_off:
+            self._fit_controls()
+
+    @contextmanager
+    def _fitted_once(self):
+        """Several changes, and the controls fitted once for all of them, at
+        the end."""
+
+        self._fits_put_off += 1
+
+        try:
+            yield
+        finally:
+            self._fits_put_off -= 1
+
+        if not self._fits_put_off:
+            self._fit_controls()
 
     def _is_shown(self, widget: QWidget, left_out: set[object]) -> bool:
         return (
