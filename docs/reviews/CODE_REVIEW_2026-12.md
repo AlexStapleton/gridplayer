@@ -222,7 +222,7 @@ Windows**: *Try* says how to see it on a PC. W1 to W9 were read a second time.
 - **W14.** `safe_write.py` tries again for half a second now. The cache and the cookies don't yet: an update of yt-dlp
   can be told as failed, and a link can fail for its cookies.
 
-**Small things on Windows**
+### Small things on Windows
 
 - Packaged, there is no console, and each log line raises and drops an error for it (`log_config.py:94`).
 - A log file that can't be opened stops the start (`init_log.py`): a portable copy in a read-only folder.
