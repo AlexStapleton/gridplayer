@@ -97,7 +97,7 @@ class DragNDropManager(ManagerBase):
         # the List window over a video: a press there is no drag of the video,
         # nor the player to bring to the front, and rows dropped there are
         # the list's
-        if event.type() in self.event_map and self.is_elsewhere(event_object):
+        if event.type() in self.events and self.is_elsewhere(event_object):
             return False
 
         return super().eventFilter(event_object, event)

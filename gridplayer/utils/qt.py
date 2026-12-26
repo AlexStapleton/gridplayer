@@ -134,7 +134,13 @@ def topmost(widgets) -> QWidget | None:
     """Of these widgets, all of one parent, the one in front of the
     others."""
 
-    widgets = stacking_order(widgets)
+    widgets = list(widgets)
+
+    # nearly always, and asked at every move of the mouse: the parent has
+    # hundreds of children to look through
+    if len(widgets) > 1:
+        widgets = stacking_order(widgets)
+
     return widgets[-1] if widgets else None
 
 

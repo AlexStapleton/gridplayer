@@ -1438,7 +1438,16 @@ class OverlayBlock(QWidget):
         self._wanted.update(wanted)
 
         if not self._fits_put_off:
+            self._fit_now()
+
+    def _fit_now(self):
+        if self._layout is not None:
             self._fit_controls()
+            return
+
+        # nothing to fit in before the cell has a size, and a cell being made
+        # asks a dozen times: resizeEvent does it then
+        self.control_widget.setVisible(self._is_chrome_visible)
 
     @contextmanager
     def _fitted_once(self):
@@ -1453,7 +1462,7 @@ class OverlayBlock(QWidget):
             self._fits_put_off -= 1
 
         if not self._fits_put_off:
-            self._fit_controls()
+            self._fit_now()
 
     def _is_shown(self, widget: QWidget, left_out: set[object]) -> bool:
         return (
