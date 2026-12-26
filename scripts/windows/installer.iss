@@ -28,7 +28,10 @@ ChangesAssociations=yes
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "*"; DestDir: "{app}"; Flags: recursesubdirs;
+; ignoreversion: without it a file whose version is the installed one's is left as
+; it was. GridPlayer.exe, all of the app's code in it, says only X.Y.Z, and
+; libmpv-2.dll says 2.0.0.0 whatever it is.
+Source: "*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion;
 
 [Icons]
 Name: "{group}\{APP_DISP_NAME}"; Filename: "{app}\{APP_NAME}.exe"; AppUserModelID: "{APP_ID}"
