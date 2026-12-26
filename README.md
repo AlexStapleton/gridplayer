@@ -300,6 +300,32 @@ run. Without one, GridPlayer plays with VLC Software instead of VLC Hardware, an
 output instead of Direct. Start a compositor, such as [picom](https://github.com/yshui/picom), to
 use them.
 
+## Streamlink plugins
+
+GridPlayer opens links with Streamlink and yt-dlp. For a site neither of them knows, you can add a
+[Streamlink plugin](https://streamlink.github.io/api/plugin.html) of your own, or one somebody else wrote.
+
+> **A plugin is a program.** It can do anything you can on your computer: read your files, your saved cookies and
+> logins. Only add plugins you trust. They're off until you turn them on.
+
+1. Go to **Settings -> Streaming -> Link Resolution** and turn on **Use my Streamlink plugins**.
+2. Click **Open**. The plugins folder opens, `streamlink_plugins` in the
+   [data directory](#default-data-directory-locations), with an example in it.
+3. Put the plugin's `.py` file there. Files whose names start with `_` are left out.
+4. Click **Check** to see which plugins load, and what is wrong with those that don't.
+
+A plugin added or changed is used for the next link you open, with no restart. One named as one of Streamlink's own, such
+as `twitch.py`, is used in its place.
+
+What to know when writing one:
+
+- HLS (`.m3u8`) and plain HTTP streams play. DASH streams from a plugin don't.
+- Only a stream's address and headers are used. Playlist or segment classes of the plugin's own are not.
+- YouTube links always go to yt-dlp.
+- Options a plugin has are at their defaults.
+- The packaged versions come with only the Python modules GridPlayer and Streamlink use.
+- Streams with DRM don't play, with a plugin or without.
+
 ## Streaming cookies
 
 Some links won't resolve without a login, especially YouTube with it's *"Sign in to confirm you're not a

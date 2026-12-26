@@ -1,0 +1,250 @@
+"""Streamlink plugins of the user's own, from a folder beside settings.ini."""
+
+import sys
+import threading
+
+import pytest
+from streamlink import Streamlink
+
+from gridplayer.utils import streamlink_plugins
+from gridplayer.utils.streamlink_plugins import (
+    EXAMPLE_NAME,
+    SETTING,
+    add_user_plugins,
+    argument_defaults,
+    make_plugins_dir,
+    user_plugins,
+)
+from gridplayer.utils.url_resolve import resolver_streamlink
+from gridplayer.utils.url_resolve.resolver_streamlink import StreamlinkResolver
+from gridplayer.utils.url_resolve.static import NoResolverPlugin
+
+PLUGIN = """
+import re
+from streamlink.plugin import Plugin, pluginargument, pluginmatcher
+from streamlink.stream.http import HTTPStream
+
+@pluginmatcher(re.compile(r"https?://{host}/"))
+@pluginargument("quality", default="high")
+@pluginargument("token")
+class Site(Plugin):
+    def _get_streams(self):
+        self.title = "{title} " + self.get_option("quality")
+        return {{"720p": HTTPStream(self.session, "https://cdn.example/v.mp4")}}
+
+__plugin__ = Site
+"""
+
+
+@pytest.fixture(autouse=True)
+def folder(tmp_path, monkeypatch):
+    modules = set(sys.modules)
+
+    folder = tmp_path / "plugins"
+    monkeypatch.setattr(streamlink_plugins, "plugins_dir", lambda: folder)
+    monkeypatch.setattr(streamlink_plugins, "_loaded", None)
+
+    yield folder
+
+    for name in set(sys.modules) - modules:
+        if name.startswith("streamlink.plugins."):
+            del sys.modules[name]
+
+
+@pytest.fixture
+def switched(monkeypatch):
+    def _switched(is_on):
+        class _Settings:
+            def get(self, key):
+                assert key == SETTING
+                return is_on
+
+        monkeypatch.setattr(streamlink_plugins, "Settings", _Settings)
+
+    return _switched
+
+
+@pytest.fixture
+def add(folder):
+    def _add(name, text=PLUGIN, host="site.example", title="A title"):
+        folder.mkdir(exist_ok=True)
+        text = text.format(host=host, title=title) if text is PLUGIN else text
+        (folder / name).write_text(text, encoding="utf-8")
+
+    return _add
+
+
+def _errors():
+    return {failed.file_name: failed.error for failed in user_plugins().failed}
+
+
+class TestLoading:
+    def test_no_folder_is_no_plugins(self):
+        assert user_plugins().plugins == {}
+        assert user_plugins().failed == ()
+
+    def test_named_after_their_files(self, add):
+        add("one.py")
+        add("my-site.py")
+        add("notes.txt", "not a plugin")
+
+        assert set(user_plugins().plugins) == {"one", "my-site"}
+        assert _errors() == {}
+
+    def test_what_starts_with_an_underscore_is_left_out(self, add):
+        add("_shared.py", "raise RuntimeError")
+
+        assert user_plugins() == streamlink_plugins.UserPlugins()
+
+    def test_one_that_fails_does_not_take_the_others_with_it(self, add):
+        add("a_syntax.py", "def broken(:\n")
+        add("b_raises.py", "\n\nraise KeyError('gone')\n")
+        add("c_exits.py", "import sys\nsys.exit(1)\n")
+        add("d_import.py", "import no_such_module_at_all\n")
+        add("e_empty.py", "")
+        add("f_wrong.py", "__plugin__ = object\n")
+        add("g_works.py")
+
+        assert set(user_plugins().plugins) == {"g_works"}
+
+        errors = _errors()
+        assert "a_syntax.py, line 1" in errors["a_syntax.py"]
+        assert errors["b_raises.py"] == "KeyError: 'gone' (line 3)"
+        assert errors["c_exits.py"] == "SystemExit: 1 (line 2)"
+        assert "no_such_module_at_all" in errors["d_import.py"]
+        assert errors["e_empty.py"] is None
+        assert errors["f_wrong.py"] is None
+
+    def test_one_that_fails_leaves_streamlinks_own_as_it_was(self, add):
+        import streamlink.plugins.twitch as own
+
+        add("twitch.py", "raise RuntimeError")
+
+        assert "twitch.py" in _errors()
+        assert sys.modules["streamlink.plugins.twitch"] is own
+
+    def test_loaded_once(self, add):
+        add("one.py")
+
+        assert user_plugins() is user_plugins()
+
+    def test_again_once_a_file_changes(self, add, folder):
+        add("one.py", title="Old")
+        first = user_plugins()
+
+        add("one.py", title="Newer")
+        second = user_plugins()
+        assert second is not first
+
+        (folder / "one.py").unlink()
+        assert user_plugins().plugins == {}
+
+    def test_an_edit_in_the_same_second_is_seen(self, add, folder):
+        """The same size too: a .pyc would pass for the one before."""
+
+        for title in ("One", "Two"):
+            add("one.py", "class C: pass\n" + PLUGIN.format(host="a", title=title))
+            plugin = user_plugins().plugins["one"]
+            session = Streamlink(plugins_builtin=False)
+            made = plugin(session, "http://a/", argument_defaults(plugin))
+            made.streams()
+
+            assert made.get_title() == f"{title} high"
+
+        assert [path.name for path in folder.iterdir()] == ["one.py"]
+
+    def test_many_links_at_once_load_them_once(self, add):
+        add("one.py")
+        found = []
+        threads = [
+            threading.Thread(target=lambda: found.append(user_plugins()))
+            for _ in range(16)
+        ]
+
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert len({id(each) for each in found}) == 1
+
+
+class TestTheFolder:
+    def test_made_with_an_example_that_is_not_used(self, folder):
+        make_plugins_dir()
+
+        assert (folder / EXAMPLE_NAME).is_file()
+        assert user_plugins().plugins == {}
+
+    def test_the_example_works_once_it_is_named(self, folder):
+        make_plugins_dir()
+        (folder / EXAMPLE_NAME).rename(folder / "mysite.py")
+
+        plugin = user_plugins().plugins["mysite"]
+        made = plugin(Streamlink(), "https://www.mysite.example/watch/abc")
+        assert made.match["id"] == "abc"
+
+    def test_one_there_already_is_left_as_it_is(self, folder):
+        folder.mkdir()
+
+        make_plugins_dir()
+
+        assert list(folder.iterdir()) == []
+
+
+class TestInUse:
+    @pytest.fixture(autouse=True)
+    def _session(self, monkeypatch):
+        """No network settings, and nothing of a link looked up."""
+
+        monkeypatch.setattr(resolver_streamlink, "configure_session", lambda _s: None)
+        monkeypatch.setattr(StreamlinkResolver, "is_live", False)
+
+        resolve_url = Streamlink.resolve_url
+        monkeypatch.setattr(
+            Streamlink,
+            "resolve_url",
+            lambda self, url: resolve_url(self, url, follow_redirect=False),
+        )
+
+    def test_off_nothing_of_the_folder_is_run(self, add, switched, tmp_path):
+        ran = tmp_path / "ran"
+        add("one.py", f"open({str(ran)!r}, 'w').close()\n")
+        switched(False)
+
+        with pytest.raises(NoResolverPlugin):
+            StreamlinkResolver("https://site.example/").resolve()
+
+        assert not ran.exists()
+
+    def test_on_a_link_of_its_site_is_opened(self, add, switched):
+        add("one.py")
+        switched(True)
+
+        resolved = StreamlinkResolver("https://site.example/").resolve()
+
+        # with the option it says it has at its default
+        assert resolved.title == "A title high"
+        assert list(resolved.streams) == ["720p"]
+
+    def test_it_goes_before_streamlinks_own_of_its_name(self, add, switched):
+        add("twitch.py", host="www.twitch.tv")
+        switched(True)
+
+        session = Streamlink()
+        add_user_plugins(session)
+
+        name, plugin, _url = session.resolve_url("https://www.twitch.tv/")
+        assert name == "twitch"
+        assert plugin is user_plugins().plugins["twitch"]
+
+    def test_streamlinks_own_are_there_all_the_same(self, add, switched):
+        add("one.py")
+        switched(True)
+
+        session = Streamlink()
+        add_user_plugins(session)
+
+        name, plugin, _url = session.resolve_url("https://www.twitch.tv/nasa")
+        assert name == "twitch"
+        assert argument_defaults(plugin) is None

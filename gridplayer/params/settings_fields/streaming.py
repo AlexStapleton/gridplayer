@@ -94,6 +94,15 @@ STREAMING_FIELDS: tuple[SettingField, ...] = (
     ),
     ResolverPatternsField(settings_key="streaming/resolver_patterns"),
     CheckboxField(
+        settings_key="streaming/streamlink_plugins",
+        label=translate("SettingsDialog", "Use my Streamlink plugins"),
+        tooltip=translate(
+            "SettingsDialog",
+            "Opens links with the plugins in your plugins folder, for sites"
+            " GridPlayer can't open itself.",
+        ),
+    ),
+    CheckboxField(
         settings_key="cookies/enabled",
         label=translate("SettingsDialog", "Use cookies"),
         tooltip=translate(

@@ -15,7 +15,12 @@ from gridplayer.params import env
 from gridplayer.params.settings_fields import advanced, choices
 from gridplayer.params.static import DisplayServer, MpvOutput, VideoDriver
 from gridplayer.settings import _Settings
-from gridplayer.utils import compositor_linux, media_libs, video_driver
+from gridplayer.utils import (
+    compositor_linux,
+    media_libs,
+    streamlink_plugins,
+    video_driver,
+)
 from gridplayer.utils.cookies import CookieStore
 from gridplayer.utils.media_libs import LibProblem, MediaLib
 from gridplayer.widgets.combo_box import ReasonComboBox
@@ -703,6 +708,59 @@ def test_mpv_conf_buttons_go_before_the_switch(libs, make_dialog):
 
     assert place == sorted(place)
     assert place[0] >= 1
+
+
+def test_what_goes_with_plugins_is_there_while_they_are_on(libs, make_dialog):
+    dialog = make_dialog()
+    shown = (dialog.pluginsOpenButton, dialog.pluginsCheckButton, dialog.pluginsNotice)
+    switch = dialog.widget("streaming/streamlink_plugins")
+
+    # they are programs: never on by themselves
+    assert not switch.isChecked()
+    assert all(widget.isHidden() for widget in shown)
+
+    switch.setChecked(True)
+    assert not any(widget.isHidden() for widget in shown)
+
+    switch.setChecked(False)
+    assert all(widget.isHidden() for widget in shown)
+
+
+@pytest.mark.parametrize(
+    ("files", "said", "listed"),
+    [
+        ({}, "There are no plugins yet", "Click Open"),
+        ({"_example.py": "raise RuntimeError"}, "There are no plugins yet", ""),
+        (
+            {"bad.py": "raise ValueError('<b>')", "empty.py": ""},
+            "Plugins loaded: 0. Failed: 2.",
+            (
+                "<code>bad.py</code>: ValueError: &lt;b&gt; (line 1)<br>"
+                "<code>empty.py</code>: no plugin in it"
+            ),
+        ),
+    ],
+)
+def test_checking_plugins_says_which_fail(
+    libs, make_dialog, monkeypatch, tmp_path, files, said, listed
+):
+    monkeypatch.setattr(streamlink_plugins, "plugins_dir", lambda: tmp_path)
+    monkeypatch.setattr(streamlink_plugins, "_loaded", None)
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+
+    told = []
+    for kind in ("information", "warning"):
+        monkeypatch.setattr(
+            f"gridplayer.dialogs.settings.QCustomMessageBox.{kind}",
+            lambda _parent, _title, text, info="": told.append((text, info)),
+        )
+
+    make_dialog().check_streamlink_plugins()
+
+    ((text, info),) = told
+    assert text == said
+    assert listed in info
 
 
 def test_vlc_options_section_starts_hidden_on_mpv(libs, make_dialog, settings):

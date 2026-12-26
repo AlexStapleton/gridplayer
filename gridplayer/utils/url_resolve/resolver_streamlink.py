@@ -9,6 +9,7 @@ from gridplayer.models.stream import HashableDict, Stream, Streams, StreamSessio
 from gridplayer.settings import Settings
 from gridplayer.utils.network import configure_session
 from gridplayer.utils.network_errors import log_failure
+from gridplayer.utils.streamlink_plugins import add_user_plugins, argument_defaults
 from gridplayer.utils.url_resolve.resolver_base import ResolverBase
 from gridplayer.utils.url_resolve.static import NoResolverPlugin, ResolverFailed
 from gridplayer.utils.url_resolve.stream_detect import (
@@ -71,6 +72,7 @@ class StreamlinkResolver(ResolverBase):
         session = Streamlink()
 
         configure_session(session)
+        add_user_plugins(session)
 
         # carried on into every stream's session headers, so the proxy
         # fetches the stream the same way
@@ -85,7 +87,9 @@ class StreamlinkResolver(ResolverBase):
         except NoPluginError as e:
             raise NoResolverPlugin from e
 
-        return plugin_class(self._session, resolved_url)
+        return plugin_class(
+            self._session, resolved_url, options=argument_defaults(plugin_class)
+        )
 
     @property
     def _stream_types(self):

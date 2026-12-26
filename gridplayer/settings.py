@@ -351,6 +351,8 @@ _default_settings = {
     "streaming/hls_via_streamlink": True,
     "streaming/resolver_priority": URLResolver.STREAMLINK,
     "streaming/resolver_patterns": ResolverPatterns([]),
+    # they are programs: see gridplayer.utils.streamlink_plugins
+    "streaming/streamlink_plugins": False,
     # empty means look in the usual places, which is most of them.
     # See gridplayer.utils.js_runtime for what those are and why
     "streaming/js_runtime_path": "",
