@@ -8,7 +8,10 @@ VideoBlock.error and RecoveryControl); this is how it is shown.
 
 import dataclasses
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+
+from PyQt6 import sip
 
 from gridplayer.dialogs.error_details import (
     DetailRows,
@@ -19,6 +22,7 @@ from gridplayer.params.extensions import is_picture_vlc_cant_show
 from gridplayer.utils.gl_window_size import repaint_now
 from gridplayer.utils.list_errors import ReadErrorKind
 from gridplayer.utils.media_libs import MediaLib
+from gridplayer.utils.network_drive import FileLook, is_file_gone, is_on_network
 from gridplayer.utils.qt import translate
 from gridplayer.utils.video_errors import (
     ShownError,
@@ -48,6 +52,9 @@ class StatusControl(VideoBlockPart):
         self._error_stage: LoadStage | None = None
         self._error_tries = 0
 
+        # whether a file that failed is there, where asking can take a while
+        self._file_look = FileLook()
+
         # the loading status left over a video just loaded until there is a
         # picture of it on show, see VideoFrameBase.is_picture_pending
         self.is_kept_for_picture = False
@@ -64,7 +71,8 @@ class StatusControl(VideoBlockPart):
         media_lib = self._block.driver_class.media_lib
 
         if self._block.is_playing_file:
-            if not uri.exists():
+            # one on the network once it has failed, see look_for_failed_file
+            if not is_on_network(uri) and is_file_gone(uri):
                 return file_error(ReadErrorKind.MISSING, uri)
 
             if self._block.is_picture:
@@ -87,6 +95,28 @@ class StatusControl(VideoBlockPart):
             return error
 
         return player_error(message, vlc_lines, str(uri), media_lib)
+
+    def look_for_failed_file(self):
+        """Whether a file on the network failed for not being there: found out
+        off the interface's thread, and said once known. With its server away
+        each cell held the player up for as long as Windows waits for it."""
+
+        uri = self._block.played_uri
+
+        if self._block.is_playing_file and is_on_network(uri):
+            self._file_look.look(
+                uri, Path.exists, partial(self._say_if_gone, uri, self.last_error)
+            )
+
+    def _say_if_gone(self, uri: Path, error: ShownError, is_there: bool):
+        # closed meanwhile, loaded again or on to another
+        if is_there or sip.isdeleted(self._block) or self.last_error is not error:
+            return
+
+        self.last_error = file_error(ReadErrorKind.MISSING, uri)
+        self._block.video_status.show_error(
+            self.last_error, self._block.recovery.skip_note()
+        )
 
     def show_error_card(self, tries: int = 0):
         """Why it failed, on the cell: in a few words, what that means,

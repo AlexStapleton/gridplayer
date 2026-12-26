@@ -2,6 +2,7 @@
 the registry the cells read them from."""
 
 import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -258,20 +259,65 @@ class TestACellWhoseFileIsGone:
         assert video.uri == files[1]
         assert video.list_index == 1
 
-    def test_one_whose_list_is_not_there_goes(self, tmp_path):
+    def test_one_whose_list_is_not_there_is_kept_too(self, tmp_path):
         files = _touch(tmp_path, "a.mp4")
         path = tmp_path / "p.gpls"
         Playlist(videos=[Video(uri=files[0], list_id=uuid4())]).save(path)
         files[0].unlink()
 
-        assert Playlist.read(path).videos == []
+        assert [video.uri for video in Playlist.read(path).videos] == files
 
-    def test_one_without_a_list_goes_as_it_always_did(self, tmp_path):
-        _files, loaded = self._saved_with_gone(
+    def test_one_without_a_list_is_kept_with_what_was_set(self, tmp_path):
+        """Left out, it was gone from the playlist once that was saved."""
+
+        files, loaded = self._saved_with_gone(
             tmp_path, ("a.mp4", "b.mp4"), playing=0, gone=(0,), list_id=False
         )
 
-        assert loaded.videos == []
+        (video,) = loaded.videos
+        assert video.uri == files[0]
+
+        path = tmp_path / "again.gpls"
+        loaded.save(path)
+        assert Playlist.read(path).videos == loaded.videos
+
+    def test_its_path_is_kept_beside_the_playlist(self, tmp_path):
+        path = tmp_path / "p.gpls"
+        path.write_text(
+            json.dumps(
+                {
+                    "format": "gridplayer-playlist",
+                    "version": 1,
+                    "videos": [{"uri": "../films/a.mp4"}, {"uri": ""}, {}],
+                }
+            )
+        )
+
+        (video,) = Playlist.read(path).videos
+        assert video.uri == tmp_path.parent / "films" / "a.mp4"
+
+    def test_in_a_playlist_of_the_old_kind(self, tmp_path):
+        path = tmp_path / "p.gpls"
+        path.write_text("#GRIDPLAYER\n#V0:{}\n/not/there.mp4\nno video\n")
+
+        (video,) = Playlist.read(path).videos
+        assert video.uri == Path("/not/there.mp4").absolute()
+
+    def test_no_file_is_looked_for(self, tmp_path, monkeypatch):
+        """On a drive that is away each took half a minute."""
+
+        files = _touch(tmp_path, "a.mp4", "b.mp4")
+        path = tmp_path / "p.gpls"
+        Playlist(videos=[Video(uri=file) for file in files]).save(path)
+
+        looked = []
+        stat = os.stat
+        monkeypatch.setattr(
+            os, "stat", lambda file, **kw: looked.append(str(file)) or stat(file, **kw)
+        )
+
+        assert len(Playlist.read(path).videos) == 2
+        assert not {str(file) for file in files} & set(looked)
 
 
 class TestACellWaitingForItsList:

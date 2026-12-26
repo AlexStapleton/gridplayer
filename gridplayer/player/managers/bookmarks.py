@@ -107,8 +107,8 @@ class BookmarksRegistry(QObject):
         """Take the playlist's, in place of any there were.
 
         The cells are the ids of those the playlist opens. The own of a cell
-        not among them -- its video left out when the playlist was read, its
-        file not found -- are left for the first cell to open the file, as
+        not among them -- its video left out when the playlist was read, for
+        something wrong in it -- are left for the first cell to open the file, as
         those left from sharing are, rather than lost the next time the
         playlist is saved, as a closed cell's are.
         """

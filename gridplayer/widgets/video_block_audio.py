@@ -35,6 +35,7 @@ from gridplayer.utils.external_audio import (
     silenced_by_seeking,
     unplayable_as_audio_slave,
 )
+from gridplayer.utils.network_drive import is_file_gone
 from gridplayer.utils.qt import translate
 from gridplayer.utils.track_language import normalize, pick_track
 from gridplayer.vlc_player.static import DISABLED_TRACK, NO_TRACK, wanted_audio_track_id
@@ -525,6 +526,10 @@ class AudioControl(VideoBlockPart):
             return
 
         if self._file_to_attach is not None:
+            return
+
+        # on the same drive, likely, and that not plugged in: for another day
+        if is_file_gone(self._block.video_params.uri):
             return
 
         self._block._log.debug(f"{selection.file.name} is not there any more")

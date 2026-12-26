@@ -25,6 +25,18 @@ def is_on_network(path: Path) -> bool:
     return ctypes.windll.kernel32.GetDriveTypeW(f"{path.drive}\\") == _DRIVE_REMOTE
 
 
+def is_file_gone(uri: Path | str) -> bool:
+    """Whether it is a file, not a link, and isn't there."""
+
+    if not isinstance(uri, Path):
+        return False
+
+    try:
+        return not uri.exists()
+    except OSError:
+        return True
+
+
 class FileLook(QObject):
     """Looks for a file and goes on with whether it is there: at once, or for one
     on the network once it is known, unless another was looked for since."""

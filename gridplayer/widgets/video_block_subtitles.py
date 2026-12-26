@@ -50,6 +50,7 @@ from gridplayer.utils.external_subtitles import (
     subtitle_file_label,
 )
 from gridplayer.utils.media_libs import MediaLib
+from gridplayer.utils.network_drive import is_file_gone
 from gridplayer.utils.qt import translate
 from gridplayer.utils.site_subtitles import SubtitleRequest, site_subtitle_fetcher
 from gridplayer.utils.track_language import (
@@ -1136,6 +1137,10 @@ class SubtitleControl(VideoBlockPart):
             return
 
         if selection.file in self._files_to_attach:
+            return
+
+        # on the same drive, likely, and that not plugged in: for another day
+        if is_file_gone(self._block.video_params.uri):
             return
 
         self._block._log.debug(f"{selection.file.name} is not there any more")

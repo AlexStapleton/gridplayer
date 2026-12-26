@@ -18,6 +18,12 @@ from gridplayer.models.subtitle_selection import SubtitleExternal
 from gridplayer.models.tile_snaps import TileSnaps
 from gridplayer.models.video import Video, migrate_aspect, migrate_end_action
 from gridplayer.models.video_uri import parse_uri, relativize_uri
+from gridplayer.params.extensions import (
+    SUPPORTED_IMAGE_EXT,
+    SUPPORTED_MEDIA_EXT,
+    SUPPORTED_STRM_EXT,
+    has_extension,
+)
 from gridplayer.params.settings_bindings import GRID_STATE_ATTR
 from gridplayer.params.static import (
     AddMode,
@@ -56,6 +62,10 @@ from gridplayer.utils.list_refresh import linked_items, uri_key
 from gridplayer.utils.safe_write import write_safely
 
 logger = logging.getLogger(__name__)
+
+_VIDEO_FILE_EXT = frozenset(
+    SUPPORTED_MEDIA_EXT | SUPPORTED_IMAGE_EXT | SUPPORTED_STRM_EXT
+)
 
 FORMAT_ID = "gridplayer-playlist"
 FORMAT_VERSION = 1
@@ -407,9 +417,7 @@ class Playlist(BaseModel):
         payload.pop("bookmarks", None)
         payload.pop("lists", None)
         payload["lists"] = _parse_json_lists(doc.get("lists"), base_dir)
-        payload["videos"] = cls._parse_json_videos(
-            doc.get("videos"), base_dir, {str(ml.id): ml for ml in payload["lists"]}
-        )
+        payload["videos"] = cls._parse_json_videos(doc.get("videos"), base_dir)
         payload["bookmarks"] = _parse_json_bookmarks(doc.get("bookmarks"), base_dir)
         if "snapshots" in doc:
             payload["snapshots"] = doc["snapshots"]
@@ -419,9 +427,7 @@ class Playlist(BaseModel):
         return playlist
 
     @classmethod
-    def _parse_json_videos(
-        cls, videos_in: Any, base_dir: Path | None, lists: dict | None = None
-    ) -> list[Video]:
+    def _parse_json_videos(cls, videos_in: Any, base_dir: Path | None) -> list[Video]:
         if videos_in is None:
             return []
         if not isinstance(videos_in, list):
@@ -434,6 +440,10 @@ class Playlist(BaseModel):
                 continue
 
             uri = video_args.get("uri")
+            if uri == "":
+                logger.error("Failed to add video: no file or link")
+                continue
+
             try:
                 video_args = dict(video_args)
                 if uri is not None:
@@ -443,7 +453,7 @@ class Playlist(BaseModel):
                 _resolve_file_selection(video_args, "audio_selection", base_dir)
                 _resolve_external_files(video_args, "external_subtitles", base_dir)
                 _resolve_file_selection(video_args, "subtitle_selection", base_dir)
-                videos.append(_video_on_its_list(video_args, lists or {}))
+                videos.append(_video_there_or_not(video_args))
             except (TypeError, ValidationError, ValueError) as e:
                 logger.error(f"Failed to add video '{uri}'")  # noqa: TRY400
                 logger.debug(e)
@@ -487,8 +497,14 @@ class Playlist(BaseModel):
             _resolve_external_files(video_args, "external_subtitles", base_dir)
             _resolve_file_selection(video_args, "subtitle_selection", base_dir)
 
+            # any line is a path here: one of a file that is no playlist is
+            # told from a video that isn't there by its name
+            is_kept = has_extension(uri, _VIDEO_FILE_EXT)
+
             try:
-                videos.append(Video(**video_args))
+                videos.append(
+                    _video_there_or_not(video_args) if is_kept else Video(**video_args)
+                )
             except ValidationError as e:
                 logger.error(f"Failed to add video '{uri}'")  # noqa: TRY400
                 logger.debug(e)
@@ -643,26 +659,20 @@ def _parsed_video_uri(video_args: dict, base_dir: Path | None):
     return uri
 
 
-def _video_on_its_list(video_args: dict, lists: dict) -> Video:
-    """The video; for a cell that plays a list, even where the file it was
-    on is gone, for the cell to go on along the list from there.
+def _video_there_or_not(video_args: dict) -> Video:
+    """The video, its file there or not, which is not looked at.
 
     A file is gone for the day more often than for good, its drive not
-    plugged in, and a cell playing a list has the rest of the list to go
-    on with; one playing a file of its own has nothing else, and goes.
-    Which item is next is the cell's to find: a linked list has only the
-    items cells play until it is read again.
+    plugged in: left out, it was gone from the playlist for good the next time
+    that was saved. Its cell says it isn't there, or goes on along its list
+    from it. And looked for here, on a network drive that is away, each one
+    held the player up as it opened the playlist.
     """
 
-    try:
+    uri = video_args.get("uri")
+
+    if not isinstance(uri, Path):
         return Video(**video_args)
-    except ValidationError:
-        uri = video_args.get("uri")
-
-        if not isinstance(uri, Path) or str(video_args.get("list_id")) not in lists:
-            raise
-
-        logger.warning(f"Not found, going on along its list: {uri}")
 
     # checked as any other but for being there
     video = Video(**{**video_args, "uri": str(uri)})

@@ -270,7 +270,8 @@ class PlaylistManager(ManagerBase):
                 field: _with_parts(getattr(block.video_params, field), changed)
                 for field, changed in parts.items()
             }
-            checked = Video(uri=block.video_params.uri, **update, **own)
+            # by its path as text: its file may not be there
+            checked = Video(uri=str(block.video_params.uri), **update, **own)
             block.adopt_defaults(
                 {field: getattr(checked, field) for field in update.keys() | own}
             )

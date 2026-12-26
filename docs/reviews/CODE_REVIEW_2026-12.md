@@ -180,10 +180,16 @@ The second and third are the reviewer's figures.
 
 **Better for plugins (PR 5):** a cell says which plugin failed, where and why, and what a plugin logs is in the log.
 
+**Decided by the owner, 2026-12-26: videos that aren't there stay in the playlist (P1).** One opened while a drive was away
+left them out, with only a line in the log, and saving it then lost them for good. Now each keeps its cell, which says
+"File not found", and a save keeps it with all that was set for it. Reload plays it once the file is back. No file is looked
+for as a playlist is read, so a network drive that is away no longer holds the player up there; for a file on the network
+that fails, whether it is there is found out off the interface's thread (not tried on Windows). In playlists of the oldest
+kind, where every line is a path, only a line named as a video, picture or `.strm` file is kept. A cell playing a list
+still looks for its file on the interface's thread as it loads.
+
 **For the owner to decide:**
 
-- **P1.** A playlist opened while a drive is away leaves those videos out, with only a line in the log, and saving it then
-  loses them for good (`models/playlist.py:446`). Written down as intended. They could stay, saying they aren't there.
 - **P2.** yt-dlp's own plugins work already, from its own folder, and run whatever "Use my Streamlink plugins" says.
 
 **Still open:**
