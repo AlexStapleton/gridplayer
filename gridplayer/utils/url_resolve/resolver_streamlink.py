@@ -20,6 +20,9 @@ from gridplayer.utils.url_resolve.stream_detect import (
 class StreamlinkResolver(ResolverBase):
     @property
     def title(self):
+        # many plugins learn it only as they fetch the streams
+        _ = self._raw_streams
+
         return self._plugin.get_title() or self.url
 
     @cached_property
