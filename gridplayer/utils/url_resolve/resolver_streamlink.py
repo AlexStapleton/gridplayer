@@ -27,12 +27,19 @@ class StreamlinkResolver(ResolverBase):
         best_stream = list(self._raw_streams.values())[-1]
 
         if isinstance(best_stream, MuxedHLSStream):
-            return is_hls_live_stream(best_stream.substreams[0].url, self._session)
+            best_stream = best_stream.substreams[0]
 
-        elif isinstance(best_stream, HLSStream):
-            return is_hls_live_stream(best_stream.url, self._session)
+        is_live_stream = (
+            is_hls_live_stream
+            if isinstance(best_stream, HLSStream)
+            else is_http_live_stream
+        )
 
-        return is_http_live_stream(best_stream.url, self._session)
+        return is_live_stream(
+            best_stream.url,
+            self._session,
+            stream_headers=best_stream.args.get("headers"),
+        )
 
     @property
     def streams(self):
@@ -162,10 +169,7 @@ class StreamlinkResolver(ResolverBase):
                 url=src_stream.substreams[0].url,
                 protocol="hls_proxy",
                 audio_tracks=audio_tracks,
-                session=StreamSessionOpts(
-                    service=self._service_id,
-                    session_headers=HashableDict(self._session.http.headers),
-                ),
+                session=self._session_opts(src_stream.substreams[0]),
             )
 
         protocol = src_stream.shortname()
@@ -181,10 +185,20 @@ class StreamlinkResolver(ResolverBase):
             is_audio_only=is_audio_only,
             language=_stream_media(src_stream, "language"),
             is_original_language=bool(_stream_media(src_stream, "default")),
-            session=StreamSessionOpts(
-                service=self._service_id,
-                session_headers=HashableDict(self._session.http.headers),
-            ),
+            session=self._session_opts(src_stream),
+        )
+
+    def _session_opts(self, src_stream) -> StreamSessionOpts:
+        """What the proxy fetches the stream with: the session's headers, and
+        over them those the plugin gave the stream itself, such as the
+        referrer its host asks for."""
+
+        headers = self._session.http.headers.copy()
+        headers.update(src_stream.args.get("headers") or {})
+
+        return StreamSessionOpts(
+            service=self._service_id,
+            session_headers=HashableDict(headers),
         )
 
 
