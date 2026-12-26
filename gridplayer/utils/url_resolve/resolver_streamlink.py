@@ -52,10 +52,9 @@ class StreamlinkResolver(ResolverBase):
 
     @staticmethod
     def is_able_to_handle(url: str):
-        try:
-            return bool(Streamlink().resolve_url(url))
-        except NoPluginError:
-            return False
+        # told as it resolves: a link no plugin knows is followed to where it
+        # leads, which is to be done the way the settings say, and only once
+        return True
 
     @cached_property
     def _session(self) -> Streamlink:
