@@ -302,6 +302,7 @@ class StatusControl(VideoBlockPart):
         )
 
     def on_resolving(self, name: str):
+        self._block.stream.attempts.append(name or "Direct")
         self.show_resolving_link(name)
 
     def show_resolving_link(self, resolver: str = ""):

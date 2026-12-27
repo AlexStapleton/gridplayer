@@ -64,6 +64,9 @@ LOADING_COMMANDS = frozenset(
     {
         "stream.switch_quality",
         "stream.switch_feed",
+        "stream.show_statistics",
+        "stream.retry_with",
+        "stream.remember_browser",
         "reload",
         "stop_playback",
         "close",
@@ -161,6 +164,9 @@ class ActiveBlockManager(ManagerBase):
             "is_active_live": self.is_active_live,
             "is_active_still": self.is_active_still,
             "is_active_picture": self.is_active_picture,
+            "has_playback_details": self.has_playback_details,
+            "can_retry_link": self.can_retry_link,
+            "menu_generator_resolvers": self.menu_generator_resolvers,
             "has_browser_feeds": self.has_browser_feeds,
             "is_browser_feed": self.is_browser_feed,
             "menu_generator_browser_feeds": self.menu_generator_browser_feeds,
@@ -437,6 +443,47 @@ class ActiveBlockManager(ManagerBase):
             return False
 
         return self._ctx.active_block.video_driver.media_lib == MediaLib.MPV
+
+    def has_playback_details(self):
+        return not self.is_no_active_block and (
+            self.is_active_initialized() or self._ctx.active_block.is_error
+        )
+
+    def can_retry_link(self):
+        if self.is_no_active_block:
+            return False
+        block = self._ctx.active_block
+        return bool(
+            block.video_params
+            and str(block.video_params.uri).startswith(("http://", "https://"))
+        )
+
+    def menu_generator_resolvers(self):
+        from gridplayer.params.static import URLResolver
+        from gridplayer.utils.url_resolve.url_resolve import RESOLVER_NAMES
+
+        if not self.can_retry_link():
+            return []
+        host = self._ctx.active_block.stream.trusted_host()
+        items = [
+            {
+                "title": RESOLVER_NAMES.get(choice, "Direct"),
+                "icon": "empty",
+                "func": ("active", "stream.retry_with", choice.value),
+            }
+            for choice in URLResolver
+        ]
+        if host:
+            items.append(
+                {
+                    "title": translate(
+                        "Actions", "Always try Playwright first for {host}"
+                    ).format(host=host.replace("&", "&&")),
+                    "icon": "empty",
+                    "func": ("active", "stream.remember_browser", host),
+                }
+            )
+        return items
 
     def has_browser_feeds(self):
         if self.is_no_active_block:

@@ -558,6 +558,7 @@ SECTIONS = MappingProxyType(
                 "Sync Others (Zoom and Position)",
             ),
             "Playback Statistics",
+            "Retry With",
             "Browser Feed",
             "Stream Quality",
             (

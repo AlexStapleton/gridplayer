@@ -240,3 +240,13 @@ def test_the_attempt_count_is_what_the_menu_shows(mocker):
     block.video_params.network_retry_times = 5
 
     assert block.recovery.get_retry_times() == "5"
+
+
+def test_confirmed_incompatible_segment_stops_even_unlimited_retries(mocker):
+    from gridplayer.utils.video_errors import ProxyFailure, proxy_error
+
+    _set_retries(NetworkRetryMode.INFINITE)
+    block = _block(mocker)
+    block.status.last_error = proxy_error(ProxyFailure(url="", media_format="GIF"))
+    assert not block.recovery.schedule_retry()
+    block.recovery._retry_timer.start.assert_not_called()

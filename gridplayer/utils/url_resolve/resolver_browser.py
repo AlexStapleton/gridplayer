@@ -121,7 +121,7 @@ async def _discover(url, check):
     try:
         from playwright.async_api import Error, async_playwright
     except ImportError:
-        raise NoResolverPlugin from None
+        raise NoResolverPlugin("Playwright unavailable") from None
 
     opts = network_opts()
     preferred = Settings().get("streaming/browser_media")
@@ -150,7 +150,9 @@ async def _discover(url, check):
         # Browser exceptions can contain signed links and the page's request log.
         logging.getLogger(__name__).debug("Discovery failed (%s)", type(exc).__name__)
         check()
-        raise NoResolverPlugin from None
+        raise NoResolverPlugin(
+            "Discovery timed out" if isinstance(exc, TimeoutError) else "Browser failed"
+        ) from None
 
 
 def _feed_id(url, kind):
@@ -229,4 +231,4 @@ class BrowserResolver(URLResolverBase):
                         )
                 except (BadURLException, NoResolverPlugin, PluginError):
                     continue
-        raise NoResolverPlugin
+        raise NoResolverPlugin("No compatible feed" if choices else "No media found")

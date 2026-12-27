@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 import threading
 from collections.abc import Iterator
@@ -73,6 +74,8 @@ def resolve_url(
     progress=None,
     on_resolver=None,
     browser_feed: str = "",
+    forced: URLResolver | None = None,
+    on_fallback=None,
 ) -> ResolvedVideo | None:
     """Resolve a page URL into playable streams, fetched with these headers
     on top of the settings. progress is told how many videos are read of a
@@ -98,7 +101,20 @@ def resolve_url(
 
     failure = None
 
-    for resolver_id, resolver in _pick_resolvers(url):
+    if forced == URLResolver.BROWSER:
+        from gridplayer.utils.url_resolve.resolver_browser import BrowserResolver
+
+        choices = (
+            [(forced, BrowserResolver)]
+            if BrowserResolver.is_able_to_handle(url)
+            else []
+        )
+    elif forced:
+        choices = [(forced, _resolver_map()[forced])]
+    else:
+        choices = _pick_resolvers(url)
+
+    for resolver_id, resolver in choices:
         if browser_feed and resolver_id != URLResolver.BROWSER:
             raise FeedUnavailable
         if on_resolver is not None:
@@ -113,8 +129,15 @@ def resolve_url(
         except ResolverFailed as e:
             # the first to take it for its own knows best why it failed
             failure = failure or e.__cause__
-        except NoResolverPlugin:
-            pass
+            if on_fallback:
+                on_fallback("Resolver failed")
+        except NoResolverPlugin as exc:
+            if on_fallback:
+                on_fallback(
+                    str(exc)
+                    if resolver_id == URLResolver.BROWSER
+                    else "No matching plugin"
+                )
 
     if browser_feed:
         raise FeedUnavailable
@@ -141,6 +164,7 @@ class VideoURLResolverWorker(QObject):
 
     # the resolver tried, by name; a list the link turns out to be, as far as
     # it is read; and what went wrong, before the error itself
+    fallback = pyqtSignal(str)
     resolving = pyqtSignal(str)
     reading = pyqtSignal(str)
     failed = pyqtSignal(object)
@@ -153,7 +177,8 @@ class VideoURLResolverWorker(QObject):
         # still being read, is read no further than its next video
         self.stop = threading.Event()
 
-    def resolve(self, url, headers=None, browser_feed=""):
+    def resolve(self, url, headers=None, browser_feed="", forced=None):
+        self._forced = forced
         strm = None
 
         if is_strm_path(url):
@@ -183,6 +208,8 @@ class VideoURLResolverWorker(QObject):
                     headers=headers,
                     progress=progress,
                     on_resolver=self.resolving.emit,
+                    on_fallback=self.fallback.emit,
+                    **({"forced": forced} if forced else {}),
                     **({"browser_feed": browser_feed} if browser_feed else {}),
                 )
         except ReadingStopped:
@@ -217,6 +244,16 @@ class VideoURLResolverWorker(QObject):
 
         # no resolver claimed the URL. Emitting this would raise on the way
         # out of the worker thread and leave the video stuck on "loading"
+        if resolved is None and forced:
+            return self._error(
+                ShownError(
+                    title=translate(
+                        "Video Error", "Selected resolver could not open this link"
+                    ),
+                    about=translate("Video Error", "Try another resolver."),
+                    is_retryable=False,
+                )
+            )
         if resolved is None:
             self._log.error(f"No resolver was able to handle {url}")
             return self._error(unresolved_error(url))
@@ -227,6 +264,8 @@ class VideoURLResolverWorker(QObject):
         self.reading.emit(reading_txt(what, count, of)[0])
 
     def _error(self, error: ShownError) -> None:
+        if self._forced:
+            error = dataclasses.replace(error, manual_retry_only=True)
         self.failed.emit(error)
         self.error.emit()
 
@@ -262,7 +301,8 @@ class VideoURLResolver(QObject):
     reading = pyqtSignal(str)
     failed = pyqtSignal(object)
 
-    _resolve_url = pyqtSignal(str, object, str)
+    fallback = pyqtSignal(str)
+    _resolve_url = pyqtSignal(str, object, str, object)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -280,6 +320,7 @@ class VideoURLResolver(QObject):
         self.worker.error.connect(self._on_error)
         self.worker.link_read.connect(self._on_link_read)
         self.worker.unplayable.connect(self._on_unplayable)
+        self.worker.fallback.connect(self._on_fallback)
         self.worker.resolving.connect(self._on_resolving)
         self.worker.reading.connect(self._on_reading)
         self.worker.failed.connect(self._on_failed)
@@ -300,6 +341,7 @@ class VideoURLResolver(QObject):
         self.worker.error.disconnect()
         self.worker.link_read.disconnect()
         self.worker.unplayable.disconnect()
+        self.worker.fallback.disconnect()
         self.worker.resolving.disconnect()
         self.worker.reading.disconnect()
         self.worker.failed.disconnect()
@@ -317,12 +359,12 @@ class VideoURLResolver(QObject):
     def is_busy(self) -> bool:
         return self._is_busy
 
-    def resolve(self, url, headers=None, browser_feed=""):
+    def resolve(self, url, headers=None, browser_feed="", forced=None):
         if self._is_closed:
             return
 
         self._is_busy = True
-        self._resolve_url.emit(url, headers, browser_feed)
+        self._resolve_url.emit(url, headers, browser_feed, forced)
 
     # results posted just before cleanup still arrive after it
     def _on_resolved(self, video: ResolvedVideo):
@@ -352,6 +394,10 @@ class VideoURLResolver(QObject):
         self._is_busy = False
         if not self._is_closed:
             self.unplayable.emit()
+
+    def _on_fallback(self, reason):
+        if not self._is_closed:
+            self.fallback.emit(reason)
 
     def _on_resolving(self, name: str):
         if not self._is_closed:

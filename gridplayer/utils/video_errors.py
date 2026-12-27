@@ -88,6 +88,7 @@ class ShownError:
     # a site turning requests away, too many or from a bot: the next video
     # asked of it is likely to be too
     is_refused: bool = False
+    manual_retry_only: bool = False
     # when, not what: the same thing gone wrong again is the same error
     at: float = field(default_factory=time.time, compare=False)
 
@@ -256,6 +257,7 @@ class ProxyFailure:
     error: str = ""
     kind: ReadErrorKind | None = None
     at: float = field(default_factory=time.monotonic)
+    media_format: str = ""
 
 
 def proxy_error(
@@ -263,6 +265,17 @@ def proxy_error(
     vlc_lines: tuple[str, ...] = (),
     media_lib: MediaLib = MediaLib.VLC,
 ) -> ShownError:
+    if failure.media_format:
+        return ShownError(
+            title=translate("Video Error", "Unsupported HLS segment"),
+            about=translate(
+                "Video Error", "Received {format} instead of media. Try another feed."
+            ).format(format=failure.media_format),
+            code=failure.media_format,
+            raw=f"HLS segment ({failure.media_format})",
+            is_retryable=False,
+            manual_retry_only=True,
+        )
     host = host_of(failure.url)
 
     raw_lines = [f"{failure.url}"]

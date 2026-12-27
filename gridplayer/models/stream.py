@@ -3,6 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Optional
 
+from gridplayer.params.static import URLResolver
 from gridplayer.utils.track_language import parse_preferences, pick_by_language
 
 
@@ -51,6 +52,7 @@ class StreamOrigin:
     # and referrer, to fetch it again with
     headers: HashableDict | None = None
     browser_feed: str = ""
+    resolver: URLResolver | None = None
 
 
 @dataclass(frozen=True)

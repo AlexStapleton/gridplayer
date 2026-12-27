@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
-from itertools import accumulate
+from itertools import accumulate, chain
 from threading import Lock, local
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse
 from uuid import uuid3, uuid4
@@ -15,10 +15,12 @@ from requests import HTTPError, Response
 from streamlink import StreamError
 
 from gridplayer.models.stream import Stream, StreamFragment, StreamOrigin, Streams
+from gridplayer.params.static import URLResolver
 from gridplayer.utils.list_errors import read_error_of
 from gridplayer.utils.local_server import LocalHTTPServer
 from gridplayer.utils.network_errors import log_failure
 from gridplayer.utils.stream_proxy.fragments import fragment_stream
+from gridplayer.utils.stream_proxy.segment import SegmentInfo, inspect_segment
 from gridplayer.utils.stream_proxy.session import StreamSession
 from gridplayer.utils.stream_proxy.wrappers import HTTPStreamProxy, StreamReader
 from gridplayer.utils.video_errors import ProxyFailure, chain_txt
@@ -102,6 +104,7 @@ class StreamProxyServer(LocalHTTPServer):
         # for the video that failed on it to say why. Not by session: one
         # session serves every stream of a service, other videos' as well
         self._failures_lock = Lock()
+        self._samples: dict[str, SegmentInfo] = {}
         self._failures: dict[str, ProxyFailure] = {}
 
         # the stream a video was handed that the request this thread serves
@@ -112,7 +115,9 @@ class StreamProxyServer(LocalHTTPServer):
         # rest of the burst waits and then reuses the result
         self._resolve_source = resolve_source
         self._refresh_lock = Lock()
-        self._renewals: dict[tuple[str, str, frozenset[tuple[str, str]]], _Renewal] = {}
+        self._renewals: dict[
+            tuple[str, URLResolver | None, str, frozenset[tuple[str, str]]], _Renewal
+        ] = {}
 
         self._ns_uuid = uuid4()
 
@@ -124,7 +129,9 @@ class StreamProxyServer(LocalHTTPServer):
     def generate_id(self, token):
         return str(uuid3(self._ns_uuid, str(hash(token))))
 
-    def add_stream(self, stream: Stream, fragment: str | None = None) -> str:
+    def add_stream(
+        self, stream: Stream, fragment: str | None = None, *, hls_segment=False
+    ) -> str:
         session_id = self._add_session(stream.session)
 
         is_by_id = fragment is not None or stream.is_complex or stream.is_refreshable
@@ -147,6 +154,11 @@ class StreamProxyServer(LocalHTTPServer):
                 "session_id": session_id,
             }
 
+        if hls_segment:
+            params["hls_segment"] = "1"
+        if stream.protocol in {"hls", "hls_proxy"} and not self._owner():
+            # A manual reload gets a fresh attempt, even for the same URL.
+            params["owner"] = uuid4().hex
         return f"{self.base_url}/?{urlencode(self._owned(params))}"
 
     def add_fragments(self, stream: Stream, fragments: Iterable[str]) -> list[str]:
@@ -240,7 +252,30 @@ class StreamProxyServer(LocalHTTPServer):
 
     def note_failure(self, query: dict[str, str], failure: ProxyFailure) -> None:
         with self._failures_lock:
-            self._failures[_owner_of(query)] = failure
+            owner = _owner_of(query)
+            if owner in self._failures and self._failures[owner].media_format:
+                return
+            if len(self._failures) >= 1024 and owner not in self._failures:
+                self._failures.pop(next(iter(self._failures)))
+            self._failures[owner] = failure
+
+    def sample_of(self, url):
+        with self._failures_lock:
+            return self._samples.get(_owner_of(_parse_request(url)))
+
+    def note_sample(self, query, sample):
+        owner = _owner_of(query)
+        with self._failures_lock:
+            if owner in self._samples and self._samples[owner].incompatible:
+                return
+            if len(self._samples) >= 1024 and owner not in self._samples:
+                self._samples.pop(next(iter(self._samples)))
+            self._samples[owner] = sample
+
+    def rejected(self, query):
+        with self._failures_lock:
+            failure = self._failures.get(_owner_of(query))
+            return failure is not None and bool(failure.media_format)
 
     def failure_of(self, url: str) -> ProxyFailure | None:
         """What the stream behind one of our URLs last could not be fetched
@@ -351,7 +386,12 @@ class StreamProxyServer(LocalHTTPServer):
     def _refresh_source(self, origin: StreamOrigin) -> Streams | None:
         # Qualities share a lookup, but the same page with a different
         # referrer or user agent can resolve to a different signed stream.
-        key = origin.url, origin.browser_feed, frozenset((origin.headers or {}).items())
+        key = (
+            origin.url,
+            origin.resolver,
+            origin.browser_feed,
+            frozenset((origin.headers or {}).items()),
+        )
         with self._refresh_lock:
             now = time.monotonic()
             # Drop expired results and their locks together. An in-flight
@@ -382,6 +422,8 @@ class StreamProxyServer(LocalHTTPServer):
             options = (
                 {"browser_feed": origin.browser_feed} if origin.browser_feed else {}
             )
+            if origin.resolver:
+                options["forced"] = origin.resolver
             resolved = self._resolve_source(origin.url, headers=headers, **options)
         except Exception as e:
             log_failure(self._log, "Failed to resolve source again", e)
@@ -632,7 +674,21 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.BAD_REQUEST)
                 return
 
-            failure = self._relay_stream(stream, request_headers)
+            is_segment = (
+                stream_params.protocol == "hls"
+                or query.get("hls_segment") == "1"
+                or (
+                    stored is not None
+                    and stored.protocol == "hls_proxy"
+                    and query.get("fragment", "").isdigit()
+                )
+            )
+            if is_segment and self.server.rejected(query):
+                self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                return
+            failure = self._relay_stream(
+                stream, request_headers, query if is_segment else None
+            )
 
             if failure is None:
                 return
@@ -702,7 +758,10 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def _relay_stream(
-        self, stream: HTTPStreamProxy, request_headers: dict[str, str]
+        self,
+        stream: HTTPStreamProxy,
+        request_headers: dict[str, str],
+        segment_query=None,
     ) -> RelayFailure | None:
         """Relay a stream, or report why it could not be relayed.
 
@@ -711,7 +770,37 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
         """
 
         try:
+            started = time.monotonic()
             with StreamReader(stream, request_headers) as (response, chunks):
+                if (
+                    segment_query
+                    and chunks is not None
+                    and (
+                        response.status_code == 200
+                        or (
+                            response.status_code == 206
+                            and response.headers.get("Content-Range", "")
+                            .lower()
+                            .startswith("bytes 0-")
+                        )
+                    )
+                ):
+                    first = next(chunks)
+                    sample = inspect_segment(
+                        response.headers,
+                        first,
+                        round((time.monotonic() - started) * 1000),
+                    )
+                    self.server.note_sample(segment_query, sample)
+                    if sample.incompatible:
+                        self._log.warning("Incompatible HLS segment %s", sample)
+                        self.server.note_failure(
+                            segment_query,
+                            ProxyFailure(url="", media_format=sample.media_format),
+                        )
+                        self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                        return None
+                    chunks = chain((first,), chunks)
                 self._safe_relay_response(response, chunks)
 
         except StreamError as e:

@@ -906,3 +906,75 @@ class TestServingAnEncryptedPlaylist(TestServingAPlaylistTheHostWrote):
         decrypted = unpad(AES.new(key, AES.MODE_CBC, iv).decrypt(data), AES.block_size)
 
         assert decrypted == PLAIN_SEGMENT
+
+
+class TestSegmentValidation:
+    upstream = TestServingAPlaylistTheHostWrote.upstream
+    PLAYLIST = TestServingAPlaylistTheHostWrote.PLAYLIST
+    FILES = {}
+    SEGMENT = b"GIF89a" + bytes(16384)
+
+    @pytest.mark.parametrize("protocol", ["hls", "hls_proxy"])
+    def test_image_stops_playback(self, upstream, serving, protocol):
+        from gridplayer.utils.video_errors import proxy_error
+
+        proxy = serving(StreamProxyServer(("127.0.0.1", 0), ProxyRequestHandler))
+        address, port = upstream.server_address
+        url = proxy.add_stream(
+            Stream(
+                url=f"http://{address}:{port}/live/index.m3u8",
+                protocol=protocol,
+                session=SESSION,
+            )
+        )
+        target = url
+        if protocol == "hls_proxy":
+            target = next(
+                line
+                for line in requests.get(url, timeout=5).text.splitlines()
+                if not line.startswith("#")
+            )
+        response = requests.get(target, timeout=8)
+        assert response.status_code == 415
+        failure = proxy.failure_of(url)
+        assert failure.media_format == "GIF"
+        assert not proxy_error(failure).is_retryable
+        assert upstream.requested.count("/live/seg0.ts") == 1
+        assert requests.get(target, timeout=5).status_code == 415
+        assert upstream.requested.count("/live/seg0.ts") == 1
+
+
+@pytest.mark.parametrize(
+    ("body", "detected", "reject"),
+    [
+        (b"\xef\xbb\xbf  <!DOCTYPE html><html>", "HTML", True),
+        (b"\x89PNG\r\n\x1a\n", "PNG", True),
+        (b"\xff\xd8\xff", "JPEG", True),
+        (b"#EXTM3U\n", "Playlist", True),
+        (b"\0\0\0\x18ftypisom", "MP4", False),
+        (b"\0\0\0\x18moof", "fMP4", False),
+        ((b"G" + bytes(187)) * 3, "MPEG-TS", False),
+        (b"ID3\x03", "ID3", False),
+        (b"\xff\xf1" + bytes(8), "ADTS", False),
+        (b"broken or encrypted", "Unknown", False),
+    ],
+)
+def test_sample_uses_bytes_not_labels(body, detected, reject):
+    from gridplayer.utils.stream_proxy.segment import inspect_segment
+
+    headers = {
+        "Content-Type": "image/gif; secret=abc",
+        "Content-Length": str(len(body)),
+    }
+    sample = inspect_segment(headers, body, 700)
+    assert sample.media_format == detected
+    assert sample.incompatible is reject
+    assert "secret" not in repr(sample)
+    assert sample.size == len(body)
+    assert sample.elapsed_ms == 700
+    if detected == "MPEG-TS":
+        assert headers["Content-Type"] == "video/mp2t"
+    elif detected in {"MP4", "fMP4"}:
+        assert headers["Content-Type"] == "application/mp4"
+    else:
+        assert headers["Content-Type"].startswith("image/gif")

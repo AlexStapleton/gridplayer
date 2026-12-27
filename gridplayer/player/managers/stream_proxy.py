@@ -28,11 +28,17 @@ class StreamProxyManager(ManagerBase):
     def commands(self):
         return {
             "add_stream": self.cmd_add_stream,
+            "stream_sample": self.cmd_stream_sample,
             "stream_failure": self.cmd_stream_failure,
         }
 
     def cmd_add_stream(self, stream: Stream) -> str:
         return self.stream_proxy.add_stream(stream)
+
+    def cmd_stream_sample(self, url):
+        with self._stream_proxy_lock:
+            proxy = self._stream_proxy
+        return proxy.server.sample_of(url) if proxy else None
 
     def cmd_stream_failure(self, url: str):
         """What the stream behind a URL of the proxy's last could not be

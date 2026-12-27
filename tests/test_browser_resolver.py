@@ -290,3 +290,32 @@ def test_explicit_feed_never_falls_back_to_another_page_resolver(mocker, rule):
     assert len(errors) == 1
     assert not errors[0].is_retryable
     assert "Browser Feed" in errors[0].about
+
+
+@pytest.mark.parametrize("choice", list(URLResolver))
+def test_one_time_retry_only_calls_selected_resolver(choice, mocker):
+    fake = mocker.Mock(side_effect=NoResolverPlugin)
+    if choice == URLResolver.BROWSER:
+        mocker.patch.object(browser.BrowserResolver, "resolve", fake)
+    else:
+        mocker.patch.object(url_resolve._resolver_map()[choice], "resolve", fake)
+    automatic = mocker.patch.object(url_resolve, "_pick_resolvers")
+    names = []
+    assert (
+        url_resolve.resolve_url(PAGE, forced=choice, on_resolver=names.append) is None
+    )
+    automatic.assert_not_called()
+    fake.assert_called_once()
+    assert names == [url_resolve.RESOLVER_NAMES.get(choice, "")]
+
+
+def test_browser_failure_is_kept_through_direct_fallback(mocker, monkeypatch):
+    _rules(mocker, URLResolver.BROWSER)
+    monkeypatch.setitem(sys.modules, "playwright.async_api", None)
+    direct = mocker.patch.object(browser.DirectResolver, "resolve")
+    failures = []
+    assert (
+        url_resolve.resolve_url(PAGE, on_fallback=failures.append)
+        == direct.return_value
+    )
+    assert failures == ["Playwright unavailable"]

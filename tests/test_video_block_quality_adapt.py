@@ -446,3 +446,27 @@ def test_duplicate_sizes_do_not_need_a_pressure_timer(mocker):
     )
     block.stream.watch_pressure()
     block.stream._pressure_timer.start.assert_not_called()
+
+
+def test_remember_playwright_is_exact_and_retry_is_scoped_to_page(mocker):
+    from gridplayer.params.static import URLResolver
+
+    block = _block(mocker)
+    stream = block.stream
+    page = str(block.video_params.uri)
+    stream.remember_browser("other.example")
+    block.reload.assert_not_called()
+    stream.remember_browser("example.com")
+    block.reload.assert_called_once()
+    rules = Settings().get("streaming/resolver_patterns")
+    assert rules.get_resolver(page) == URLResolver.BROWSER
+    assert rules.get_resolver("https://cdn.example.com/test") != URLResolver.BROWSER
+    stream.begin_resolution(page)
+    assert stream.forced == URLResolver.BROWSER
+    stream.begin_resolution(page)
+    assert stream.forced is None
+    assert stream.rule_number == 1
+    stream.retry_with(URLResolver.DIRECT)
+    stream.begin_resolution("https://other.example/")
+    assert stream.forced is None
+    assert Settings().get("streaming/resolver_patterns") == rules

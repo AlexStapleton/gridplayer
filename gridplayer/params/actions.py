@@ -1559,7 +1559,13 @@ ACTIONS = MappingProxyType(
             "title": translate("Actions", "Playback Statistics"),
             "icon": "empty",
             "func": ("active", "stream.show_statistics"),
-            "show_if": "is_active_initialized",
+            "show_if": "has_playback_details",
+        },
+        "Retry With": {
+            "title": translate("Actions", "Retry With"),
+            "icon": "empty",
+            "show_if": "can_retry_link",
+            "menu_generator": "menu_generator_resolvers",
         },
         "Browser Feed": {
             "title": translate("Actions", "Browser Feed"),

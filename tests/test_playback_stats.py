@@ -28,3 +28,32 @@ def test_stalls_without_frame_counters_and_interrupted_samples():
         assert not pressure.update(None, waiting, [180, 360], 360)
     assert pressure.update(None, True, [180, 360], 360)
     assert pressure.limit == 180
+
+
+def test_report_only_exports_known_fields_and_values():
+    import json
+
+    from gridplayer.dialogs.playback_stats import safe_report
+
+    secret = "https://user:secret@example.org/clip?token=secret"
+    values = {
+        "attempts": ["Playwright", secret, "Direct"],
+        "decoder": "d3d11va",
+        "format": "GIF",
+        "response": "image/gif;token=secret",
+        "url": secret,
+        "headers": {"Cookie": "secret", "Authorization": "Bearer secret"},
+        "environment": {"PATH": "secret"},
+        "height": secret,
+        "stream": secret,
+        "fallback": secret,
+        "rule": 1,
+        "audio": 0,
+    }
+    assert json.loads(safe_report(values)) == {
+        "attempts": ["Playwright", "Direct"],
+        "decoder": "d3d11va",
+        "format": "GIF",
+        "rule": 1,
+        "audio": 0,
+    }

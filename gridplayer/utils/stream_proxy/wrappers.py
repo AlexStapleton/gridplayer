@@ -325,7 +325,10 @@ class HLSProxy(HTTPStreamProxy):
 
     def _point_at_urls(self, hls_playlist: M3U8) -> None:
         for segment in hls_playlist.segments:  # type: HLSSegment
-            segment.uri = self._proxify_url(segment.uri)
+            segment.uri = self.server.add_stream(
+                Stream(url=segment.uri, protocol="http", session=self.session_opts),
+                hls_segment=True,
+            )
             segment.key = self._proxify_key(segment.key)
             if segment.map:
                 segment.map = dataclasses.replace(

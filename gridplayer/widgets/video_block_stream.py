@@ -9,6 +9,7 @@ a dub served as a ladder of its own is here, as it takes a reload.
 
 import dataclasses
 import time
+from urllib.parse import urlsplit
 
 from PyQt6.QtCore import QTimer
 
@@ -19,6 +20,11 @@ from gridplayer.models.audio_selection import (
     AudioPreferred,
 )
 from gridplayer.models.playback_stats import QualityPressure
+from gridplayer.models.resolver_patterns import (
+    ResolverPattern,
+    ResolverPatterns,
+    ResolverPatternType,
+)
 from gridplayer.models.stream import (
     STANDING_QUALITIES,
     STREAM_QUALITY_AUTO,
@@ -27,10 +33,10 @@ from gridplayer.models.stream import (
     Streams,
     short_quality_name,
 )
-from gridplayer.params.static import MAX_RELOAD_MIN
+from gridplayer.params.static import MAX_RELOAD_MIN, URLResolver
 from gridplayer.settings import Settings
 from gridplayer.utils.qt import translate
-from gridplayer.utils.video_errors import ProxyFailure
+from gridplayer.utils.video_errors import ProxyFailure, proxy_error
 from gridplayer.vlc_player.static import MediaInput, StreamAudio
 from gridplayer.widgets.video_block_guards import (
     VideoBlockPart,
@@ -55,6 +61,14 @@ class StreamControl(VideoBlockPart):
         # and from when
         self._proxied_urls: tuple[str, ...] = ()
         self._loaded_at = 0.0
+        self.fallback = ""
+        self.pending_resolver = None
+        self.forced = None
+        self.attempts = []
+        self.transport = ""
+        self.rule_number = None
+        self._segment_timer = QTimer(block)
+        self._segment_timer.timeout.connect(self._check_segment)
 
         # the proxy's URL of the sound, where the driver opens it apart
         self._sound_url: str | None = None
@@ -86,8 +100,85 @@ class StreamControl(VideoBlockPart):
         """Fit the stream to the pane no more: it is about to be loaded
         afresh, or let go of."""
 
+        self._segment_timer.stop()
         self._adapt_timer.stop()
         self._pressure_timer.stop()
+
+    def _check_segment(self):
+        block = self._block
+        if (
+            block.is_closing
+            or block.is_error
+            or block.is_video_initialized
+            or block.is_stopped
+        ):
+            self._segment_timer.stop()
+            return
+        failure = self.proxy_failure()
+        if failure and failure.media_format:
+            self._segment_timer.stop()
+            block.status.last_error = proxy_error(failure)
+            block.network_error()
+
+    def segment_sample(self):
+        if self.transport in {"hls", "hls_proxy"} and self._proxied_urls:
+            return self._block._ctx.commands.stream_sample(self._proxied_urls[0])
+        return None
+
+    def note_fallback(self, reason):
+        if not self.fallback:
+            self.fallback = reason
+
+    def begin_resolution(self, page):
+        self.fallback = ""
+        self.attempts = []
+        self.transport = ""
+        self._proxied_urls = ()
+        self.forced = None
+        if self.pending_resolver and self.pending_resolver[0] == page:
+            self.forced = self.pending_resolver[1]
+        self.pending_resolver = None
+        self.rule_number = None
+        if not self.forced and page.startswith(("http://", "https://")):
+            rules = Settings().get("streaming/resolver_patterns")
+            self.rule_number = next(
+                (i for i, r in enumerate(rules, 1) if r.is_match(page)), None
+            )
+
+    def retry_with(self, resolver):
+        page = str(self._block.video_params.uri)
+        if not page.startswith(("http://", "https://")):
+            return
+        self.selected_feed = ""
+        self.browser_feeds = ()
+        self.browser_feed = ""
+        self.pending_resolver = (page, URLResolver(resolver))
+        self._block.reload()
+
+    def trusted_host(self):
+        try:
+            page = urlsplit(str(self._block.video_params.uri))
+            host = page.hostname or ""
+        except ValueError:
+            return ""
+        if page.scheme not in ("http", "https") or any(c in host for c in "*?[]"):
+            return ""
+        return host
+
+    def remember_browser(self, host):
+        if not host or host != self.trusted_host():
+            return
+        setting = "streaming/resolver_patterns"
+        rule = ResolverPattern(
+            pattern=host,
+            pattern_type=ResolverPatternType.WILDCARD_HOST,
+            resolver=URLResolver.BROWSER,
+        )
+        rules = Settings().get(setting)
+        Settings().set(
+            setting, ResolverPatterns([rule, *(r for r in rules if r != rule)])
+        )
+        self.retry_with(URLResolver.BROWSER)
 
     def show_statistics(self):
         from gridplayer.dialogs.playback_stats import PlaybackDialog
@@ -180,6 +271,8 @@ class StreamControl(VideoBlockPart):
         if key != self.selected_feed or self._block.is_error:
             self._pressure = QualityPressure()
             self.selected_feed = key
+            if self.forced == URLResolver.BROWSER:
+                self.pending_resolver = (str(self._block.video_params.uri), self.forced)
             self._block.reload()
 
     def quality_detail(self) -> str:
@@ -470,6 +563,9 @@ class StreamControl(VideoBlockPart):
             stream = self._with_audio_language(stream)
             url, stream_audio = self._add_to_proxy(self._with_origin(stream, quality))
 
+        self.transport = stream.protocol
+        if self.transport in {"hls", "hls_proxy"}:
+            self._segment_timer.start(500)
         self._loaded_at = time.monotonic()
 
         self.is_adaptive = (
@@ -654,6 +750,7 @@ class StreamControl(VideoBlockPart):
         origin = StreamOrigin(
             url=str(self._block.video_params.uri),
             quality=quality,
+            resolver=self.forced,
             browser_feed=self.selected_feed
             or (self.browser_feed if len(self.browser_feeds) > 1 else ""),
             headers=HashableDict(self._block._item_headers) or None,

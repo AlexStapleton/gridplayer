@@ -454,6 +454,7 @@ def url_block(monkeypatch):
             error = pyqtSignal()
             update_status = pyqtSignal(str)
             resolving = pyqtSignal(str)
+            fallback = pyqtSignal(str)
             reading = pyqtSignal(str)
             failed = pyqtSignal(object)
             link_read = pyqtSignal(object)

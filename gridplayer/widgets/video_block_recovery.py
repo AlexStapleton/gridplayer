@@ -79,6 +79,7 @@ class RecoveryControl(VideoBlockPart):
 
         # reloads of the video tried so far, and the one counted down to:
         # how long is left of the wait, and how long it was
+        self.retry_reason = ""
         self._retries = 0
         self._countdown = 0
         self._delay = 0
@@ -331,6 +332,9 @@ class RecoveryControl(VideoBlockPart):
         the last resort, not the first answer.
         """
 
+        error = self._block.status.last_error
+        if error is not None and error.manual_retry_only:
+            return False
         retry_limit = self.retry_limit
 
         if retry_limit == 0:
@@ -340,6 +344,14 @@ class RecoveryControl(VideoBlockPart):
             self._block._log.debug(f"Giving up after {self._retries} retries")
             return False
 
+        if error is None:
+            self.retry_reason = "Playback stalled"
+        elif error.is_network:
+            self.retry_reason = "Network failure"
+        elif self._block.stream.transport:
+            self.retry_reason = "Playback failed"
+        else:
+            self.retry_reason = "Resolution failed"
         self._retries += 1
 
         delay_idx = min(self._retries - 1, len(NETWORK_RETRY_DELAYS_S) - 1)

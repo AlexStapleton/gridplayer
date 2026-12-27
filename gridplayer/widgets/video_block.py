@@ -611,6 +611,7 @@ class VideoBlock(QWidget):
         url_resolver.unplayable.connect(self.error)
         url_resolver.url_resolved.connect(self.set_video_url)
         url_resolver.list_resolved.connect(self.navigation.link_was_a_list)
+        url_resolver.fallback.connect(self.stream.note_fallback)
         url_resolver.resolving.connect(self.status.on_resolving)
         url_resolver.reading.connect(self.status.on_link_list_reading)
         url_resolver.failed.connect(self.status.resolve_failed)
@@ -2453,6 +2454,7 @@ class VideoBlock(QWidget):
     def _start_load(self):
         # what went wrong before is behind it, but while it is tried again
         if self.recovery.retries == 0:
+            self.recovery.retry_reason = ""
             self.status.last_error = None
 
         # a failed load let go of what it was told, see cleanup
@@ -2514,6 +2516,7 @@ class VideoBlock(QWidget):
         # a file is never adaptive; a URL says so once its stream is picked
         self.stream.is_adaptive = False
         self.stream.browser_source = ""
+        self.stream.begin_resolution(str(self.video_params.uri))
         feed = self.stream.feed_for(str(self.video_params.uri))
 
         # read anew each time, for the link the library put in it last
@@ -2522,7 +2525,11 @@ class VideoBlock(QWidget):
         if self.is_resolved_first:
             self.status.show_resolving_link()
             uri = str(self.video_params.uri)
-            if feed:
+            if self.stream.forced:
+                self.url_resolver.resolve(
+                    uri, self._item_headers, feed, self.stream.forced
+                )
+            elif feed:
                 self.url_resolver.resolve(uri, self._item_headers, feed)
             else:
                 self.url_resolver.resolve(uri, self._item_headers)

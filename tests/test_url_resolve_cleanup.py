@@ -56,7 +56,7 @@ def slow_resolve(mocker):
     started = threading.Event()
     release = threading.Event()
 
-    def _resolve(url, headers=None, progress=None, on_resolver=None):
+    def _resolve(url, headers=None, progress=None, on_resolver=None, on_fallback=None):
         started.set()
         release.wait(TIMEOUT_SEC)
         return VIDEO
