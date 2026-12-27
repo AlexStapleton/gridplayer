@@ -79,6 +79,7 @@ def scenario(d):
             lambda tile=tile, frame=frame: _picture(tile) and _picture(tile) != frame,
             "live picture moves",
         )
+        d.wait(5)
         d.check(
             "one time",
             tile.stream.forced
@@ -86,6 +87,14 @@ def scenario(d):
         )
         d.act(tile, "Playback Statistics")
         dialog = tile.findChild(PlaybackDialog)
+        report = json.loads(dialog.report)
+        d.check(
+            "HLS comparison",
+            report.get("first_frame_ms", 0) > 0
+            and report.get("audio", 0) > 0
+            and report.get("stalls") == 0,
+            report,
+        )
         d.check(
             "detected TS",
             json.loads(dialog.report)["format"] == "MPEG-TS",

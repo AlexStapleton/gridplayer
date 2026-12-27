@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from streamlink import PluginError
 
+from gridplayer.models.browser_feed import MAX_MANIFEST_BYTES, feed_info
 from gridplayer.params.static import BrowserMedia
 from gridplayer.settings import Settings
 from gridplayer.utils.list_progress import Throttled
@@ -23,6 +24,7 @@ from gridplayer.utils.url_resolve.static import (
     FeedUnavailable,
     NoResolverPlugin,
     ResolvedVideo,
+    StreamOfflineError,
 )
 
 # A grid can open many pages at once, each on its own resolver thread.
@@ -66,12 +68,60 @@ def _kind(response):
     return None
 
 
-async def _observe(browser, url, opts, check, preferred=BrowserMedia.AUTO):
+async def _read_manifest(response, kind, details):
+    # Only use small responses already requested by the page. Metadata is
+    # optional and should never prevent the actual resolver from running.
+    from playwright.async_api import Error
+
+    try:
+        body = await asyncio.wait_for(response.body(), timeout=0.4)
+    except (TimeoutError, Error):
+        return
+    details[response.url] = feed_info(response.url, kind, body)
+
+
+async def _read_file_details(page, found, details):
+    """Read metadata the page has already loaded without starting any media."""
+    from playwright.async_api import Error
+
+    try:
+        rows = await asyncio.wait_for(
+            page.evaluate("""() => Array.from(
+          document.querySelectorAll('video,audio')).slice(0,16).map(m =>
+          [m.currentSrc, m.videoHeight, m.duration, m.audioTracks?.length])"""),
+            timeout=0.4,
+        )
+    except (TimeoutError, Error):
+        return
+    if not isinstance(rows, list):
+        return
+    for row in rows[:16]:
+        if not isinstance(row, list) or len(row) != 4:
+            continue
+        url, height, duration, count = row
+        if not isinstance(url, str) or url not in found or found[url][0] != "file":
+            continue
+        info = feed_info(url, "file")
+        live = duration == float("inf")
+        timed = type(duration) in (float, int) and 0 < duration < float("inf")
+        details[url] = replace(
+            info,
+            heights=(height,) if type(height) is int and 0 < height <= 16384 else (),
+            audio_count=count if type(count) is int and 0 < count <= 256 else None,
+            live=live if timed or live else None,
+            preview=not live and (info.preview or (timed and duration <= 30)),
+        )
+
+
+async def _observe(
+    browser, url, opts, check, preferred=BrowserMedia.AUTO, details=None
+):
     context = await browser.new_context(
         user_agent=opts.user_agent or None, accept_downloads=False
     )
     page = await context.new_page()
     found = {}
+    manifests = {}
 
     def observe(response):
         kind = _kind(response)
@@ -84,6 +134,17 @@ async def _observe(browser, url, opts, check, preferred=BrowserMedia.AUTO):
                 if k in headers
             }
             found.setdefault(response.url, (kind, safe))
+            if details is not None and kind != "file" and len(manifests) < 8:
+                size = response.headers.get("content-length", "")
+                if (
+                    size.isascii()
+                    and size.isdigit()
+                    and len(size) < 9
+                    and 0 < int(size) <= MAX_MANIFEST_BYTES
+                    and response.headers.get("content-encoding", "identity")
+                    == "identity"
+                ):
+                    manifests[response.url] = response
 
     page.on("response", observe)
     # A host can accept a connection and never send a response. A closed
@@ -110,14 +171,25 @@ async def _observe(browser, url, opts, check, preferred=BrowserMedia.AUTO):
         await asyncio.sleep(0.1)
     check()
 
+    if details is not None:
+        reads = [
+            _read_manifest(response, found[key][0], details)
+            for key, response in manifests.items()
+        ]
+        if any(kind == "file" for kind, _ in found.values()):
+            reads.append(_read_file_details(page, found, details))
+        await asyncio.gather(*reads)
+        check()
+
     def priority(item):
         kind, _headers = item[1]
-        return kind != preferred.value, kind == "file"
+        info = (details or {}).get(item[0]) or feed_info(item[0], kind)
+        return kind != preferred.value, *info.priority(), kind == "file"
 
     return sorted(found.items(), key=priority)
 
 
-async def _discover(url, check):
+async def _discover(url, check, details=None):
     try:
         from playwright.async_api import Error, async_playwright
     except ImportError:
@@ -145,7 +217,7 @@ async def _discover(url, check):
                 **launch,
             ) as browser:
                 async with asyncio.timeout(DISCOVERY_SECONDS):
-                    return await _observe(browser, url, opts, check, preferred)
+                    return await _observe(browser, url, opts, check, preferred, details)
     except (Error, TimeoutError, OSError) as exc:
         # Browser exceptions can contain signed links and the page's request log.
         logging.getLogger(__name__).debug("Discovery failed (%s)", type(exc).__name__)
@@ -182,7 +254,8 @@ class BrowserResolver(URLResolverBase):
             self._check()
         try:
             self._check()
-            candidates = asyncio.run(_discover(self.url, self._check))
+            details = {}
+            candidates = asyncio.run(_discover(self.url, self._check, details))
         finally:
             _slot.release()
 
@@ -197,10 +270,14 @@ class BrowserResolver(URLResolverBase):
             (key, "MP4/WebM" if kind == "file" else kind.upper())
             for key, (_, kind, _) in sorted(choices.items())
         )
+        info = {
+            key: details.get(url) or feed_info(url, kind)
+            for key, (url, kind, _) in choices.items()
+        }
         # An explicit selection must never fall through to a different
         # feed or the generic page resolver.
         keys = [feed] if feed else list(choices)[:3]
-        for key in keys:
+        for index, key in enumerate(keys):
             if key not in choices:
                 raise FeedUnavailable
             url, kind, headers = choices[key]
@@ -228,7 +305,14 @@ class BrowserResolver(URLResolverBase):
                             browser_source=media,
                             browser_feeds=feeds,
                             browser_feed=key,
+                            browser_details=info,
+                            browser_alternates=tuple(keys[index + 1 :]),
                         )
-                except (BadURLException, NoResolverPlugin, PluginError):
+                except (
+                    BadURLException,
+                    NoResolverPlugin,
+                    PluginError,
+                    StreamOfflineError,
+                ):
                     continue
         raise NoResolverPlugin("No compatible feed" if choices else "No media found")

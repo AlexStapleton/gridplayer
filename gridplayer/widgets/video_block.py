@@ -806,6 +806,8 @@ class VideoBlock(QWidget):
         self.status.show_error_card()
 
     def network_error(self):
+        if self.stream.try_next_feed() is True:
+            return
         if not self.recovery.is_reload_futile and self.recovery.schedule_retry():
             return
 
@@ -2596,9 +2598,7 @@ class VideoBlock(QWidget):
                 self.title = video.title
 
         self.streams = video.streams
-        self.stream.browser_source = video.browser_source
-        self.stream.browser_feeds = video.browser_feeds
-        self.stream.browser_feed = video.browser_feed
+        self.stream.browser_resolved(video)
         self.is_live = video.is_live
 
         # kept, like the streams, through a switch of quality or of dub
@@ -2682,6 +2682,8 @@ class VideoBlock(QWidget):
         # over the video until there is a picture of it to show instead
         self.status.is_kept_for_picture = self.video_driver.is_picture_pending
         if not self.status.is_kept_for_picture:
+            if self.video_driver.media.cur_video_track:
+                self.stream.note_picture()
             self.video_status.hide()
 
         self.view.follow_synced()
@@ -2727,6 +2729,7 @@ class VideoBlock(QWidget):
             return
 
         self.status.is_kept_for_picture = False
+        self.stream.note_picture()
 
         self.video_status.hide()
         self.offer_overlay()

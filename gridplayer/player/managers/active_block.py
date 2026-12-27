@@ -489,7 +489,7 @@ class ActiveBlockManager(ManagerBase):
         if self.is_no_active_block:
             return False
         stream = self._ctx.active_block.stream
-        return bool(stream.selected_feed) or len(stream.browser_feeds) > 1
+        return bool(stream.selected_feed or stream.browser_feeds)
 
     def is_browser_feed(self, key):
         return (
@@ -503,7 +503,7 @@ class ActiveBlockManager(ManagerBase):
         stream = self._ctx.active_block.stream
         choices = [("", translate("Actions", "Auto"))]
         choices.extend(
-            (key, f"{kind} · {i}")
+            (key, _feed_label(kind, i, stream.browser_details.get(key)))
             for i, (key, kind) in enumerate(stream.browser_feeds, 1)
         )
         return [
@@ -1947,3 +1947,24 @@ def _stream_menu_item(quality: str, is_playing: bool = False):
         "is_choice": True,
         "show_if": "is_active_multistream",
     }
+
+
+def _feed_label(kind, number, info):
+    parts = [kind, str(number)]
+    if info:
+        if info.live:
+            parts.append(translate("Actions", "Live"))
+        elif info.preview:
+            parts.append(translate("Actions", "Possible preview"))
+        elif info.live is False:
+            parts.append(translate("Actions", "On demand"))
+        if info.heights:
+            parts.append(" / ".join(f"{h}p" for h in info.heights[:8]))
+        if info.audio_count:
+            audio = translate("Actions", "Audio tracks ({count})").format(
+                count=info.audio_count
+            )
+            parts.append(" ".join([audio, *info.audio[:6]]))
+        if not info.heights and not info.audio_count:
+            parts.append(translate("Actions", "Track details unavailable"))
+    return " · ".join(parts)

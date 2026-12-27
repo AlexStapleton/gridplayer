@@ -77,6 +77,12 @@ class StreamControl(VideoBlockPart):
         self._quality_playing = None
         self.browser_source = ""
         self.browser_feeds = ()
+        self.browser_details = {}
+        self._alternates = ()
+        self._pending_auto = None
+        self.auto_feed = ""
+        self.first_frame_ms = None
+        self._opening_at = None
         self.browser_feed = ""
         self.selected_feed = ""
         self._feed_page = None
@@ -130,8 +136,17 @@ class StreamControl(VideoBlockPart):
             self.fallback = reason
 
     def begin_resolution(self, page):
-        self.fallback = ""
-        self.attempts = []
+        self.first_frame_ms = None
+        self.auto_feed = ""
+        self._alternates = ()
+        if self._pending_auto and self._pending_auto[0] == page:
+            _, self.auto_feed, self._alternates = self._pending_auto
+        else:
+            self._opening_at = time.monotonic()
+            self._block.buffering.stalls = 0
+            self.fallback = ""
+            self.attempts = []
+        self._pending_auto = None
         self.transport = ""
         self._proxied_urls = ()
         self.forced = None
@@ -144,6 +159,45 @@ class StreamControl(VideoBlockPart):
             self.rule_number = next(
                 (i for i, r in enumerate(rules, 1) if r.is_match(page)), None
             )
+
+    def note_picture(self):
+        if self._opening_at is not None and self.first_frame_ms is None:
+            self.first_frame_ms = round((time.monotonic() - self._opening_at) * 1000)
+
+    def browser_resolved(self, video):
+        self.browser_source = video.browser_source
+        self.browser_feeds = video.browser_feeds
+        self.browser_feed = video.browser_feed
+        self.browser_details = video.browser_details
+        if not self.auto_feed:
+            self._alternates = video.browser_alternates
+
+    def try_next_feed(self):
+        """Move forward only through the original, bounded Auto choices."""
+        block = self._block
+        if (
+            not self._alternates
+            or self.first_frame_ms is not None
+            or self.selected_feed
+            or block.is_closing
+            or block.is_stopped
+        ):
+            return False
+        page = str(block.video_params.uri)
+        if self._feed_page != page:
+            return False
+        self.note_fallback(
+            "Incompatible segment"
+            if block.status.last_error
+            and block.status.last_error.manual_retry_only
+            and self.transport
+            else "Feed failed"
+        )
+        self._pending_auto = (page, self._alternates[0], self._alternates[1:])
+        if self.forced == URLResolver.BROWSER:
+            self.pending_resolver = (page, self.forced)
+        block.reload()
+        return True
 
     def retry_with(self, resolver):
         page = str(self._block.video_params.uri)
@@ -264,8 +318,9 @@ class StreamControl(VideoBlockPart):
             self._feed_page = page
             self.selected_feed = ""
             self.browser_feeds = ()
+            self.browser_details = {}
             self.browser_feed = ""
-        return self.selected_feed
+        return self.selected_feed or self.auto_feed
 
     def switch_feed(self, key):
         if key != self.selected_feed or self._block.is_error:

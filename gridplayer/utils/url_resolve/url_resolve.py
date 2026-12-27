@@ -233,6 +233,7 @@ class VideoURLResolverWorker(QObject):
                         "Video Error", "Choose Auto or another feed in Browser Feed."
                     ),
                     is_retryable=False,
+                    manual_retry_only=True,
                 )
             )
         except BadURLException as e:

@@ -1,7 +1,8 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
+from gridplayer.models.browser_feed import FeedInfo
 from gridplayer.models.chapter import Chapter
 from gridplayer.models.media_list import ItemDetails
 from gridplayer.models.site_subtitle import SiteSubtitle
@@ -77,3 +78,5 @@ class ResolvedVideo:
     browser_source: str = ""
     browser_feeds: tuple[tuple[str, str], ...] = ()
     browser_feed: str = ""
+    browser_details: dict[str, FeedInfo] = field(default_factory=dict)
+    browser_alternates: tuple[str, ...] = ()

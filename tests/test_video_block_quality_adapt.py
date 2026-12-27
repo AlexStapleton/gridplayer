@@ -470,3 +470,37 @@ def test_remember_playwright_is_exact_and_retry_is_scoped_to_page(mocker):
     stream.begin_resolution("https://other.example/")
     assert stream.forced is None
     assert Settings().get("streaming/resolver_patterns") == rules
+
+
+def test_auto_feed_is_bounded_and_never_overrides_a_pin(mocker):
+    from gridplayer.utils.url_resolve.static import ResolvedVideo
+
+    block = _block(mocker)
+    block.is_stopped = False
+    block.status.last_error = None
+    stream = block.stream
+    page = str(block.video_params.uri)
+    stream.begin_resolution(page)
+    stream.feed_for(page)
+    video = ResolvedVideo(
+        page,
+        True,
+        _streams(),
+        browser_source="HLS",
+        browser_feed="first",
+        browser_alternates=("second", "third"),
+    )
+    stream.browser_resolved(video)
+    stream.selected_feed = "first"
+    assert not stream.try_next_feed()
+    stream.selected_feed = ""
+    for key in ("second", "third"):
+        assert stream.try_next_feed()
+        stream.begin_resolution(page)
+        assert stream.feed_for(page) == key
+        assert not stream.selected_feed
+        stream.browser_resolved(video)
+    assert not stream.try_next_feed()
+    assert block.reload.call_count == 2
+    stream.begin_resolution(page)
+    assert not stream.feed_for(page)

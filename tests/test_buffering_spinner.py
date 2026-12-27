@@ -322,3 +322,13 @@ class TestSpinnerOverWhatIsHeld:
         overlay.set_held_is_slow()
 
         assert overlay.spinner.isHidden()
+
+
+def test_stalls_count_distinct_waits():
+    part, _ = make()
+    part._stood_still()
+    part._stood_still()
+    assert part.stalls == 1
+    part.note_time(11000)
+    part._stood_still()
+    assert part.stalls == 2

@@ -319,3 +319,41 @@ def test_browser_failure_is_kept_through_direct_fallback(mocker, monkeypatch):
         == direct.return_value
     )
     assert failures == ["Playwright unavailable"]
+
+
+def test_already_loaded_file_metadata_is_scoped_to_observed_media(monkeypatch):
+    monkeypatch.setitem(
+        sys.modules, "playwright.async_api", SimpleNamespace(Error=RuntimeError)
+    )
+    page = Mock(
+        evaluate=AsyncMock(
+            return_value=[
+                [MEDIA, 720, 12, 2],
+                [PAGE, 1080, 600, 1],
+                ["other", 12, 0, 1],
+            ]
+        )
+    )
+    details = {}
+    asyncio.run(
+        browser._read_file_details(
+            page, {MEDIA: ("file", {}), PAGE: ("hls", {})}, details
+        )
+    )
+    assert list(details) == [MEDIA]
+    assert details[MEDIA].preview
+    assert details[MEDIA].heights == (720,)
+    assert details[MEDIA].audio_count == 2
+
+
+def test_auto_retains_only_untried_candidates_within_three_attempts(mocker):
+    candidates = [(f"https://example.org/{i}.mpd", ("dash", {})) for i in range(5)]
+    mocker.patch.object(browser, "_discover", return_value=candidates)
+    yt = mocker.patch.object(browser, "YoutubeDLResolver")
+    yt.return_value.resolve.side_effect = [
+        NoResolverPlugin,
+        ResolvedVideo("ok", True, Streams()),
+    ]
+    result = browser.BrowserResolver(PAGE).resolve()
+    assert len(result.browser_feeds) == 5
+    assert result.browser_alternates == (browser._feed_id(candidates[2][0], "dash"),)

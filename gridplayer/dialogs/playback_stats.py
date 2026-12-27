@@ -75,6 +75,8 @@ def safe_report(values):
             "Opened",
         },
         "fallback": {
+            "Feed failed",
+            "Incompatible segment",
             "Playwright unavailable",
             "Discovery timed out",
             "Browser failed",
@@ -93,6 +95,8 @@ def safe_report(values):
     for key in (
         "rule",
         "candidates",
+        "first_frame_ms",
+        "stalls",
         "size",
         "elapsed",
         "audio",
@@ -129,7 +133,7 @@ class PlaybackDialog(QDialog):
         for key, title in (
             ("rule", translate("Playback", "Resolver rule (row)")),
             ("attempts", translate("Playback", "Resolvers tried")),
-            ("fallback", translate("Playback", "First resolver failure")),
+            ("fallback", translate("Playback", "First fallback reason")),
             ("reason", translate("Playback", "Result")),
             ("candidates", translate("Playback", "Browser feeds")),
             ("transport", translate("Playback", "Transport")),
@@ -137,6 +141,8 @@ class PlaybackDialog(QDialog):
             ("format", translate("Playback", "Detected format")),
             ("size", translate("Playback", "Response bytes")),
             ("elapsed", translate("Playback", "First read (ms)")),
+            ("first_frame_ms", translate("Playback", "First frame (ms)")),
+            ("stalls", translate("Playback", "Buffering events")),
             ("audio", translate("Playback", "Audio tracks")),
             ("player", translate("Playback", "Player")),
             ("decoder", translate("Playback", "Hardware decoder")),
@@ -206,6 +212,8 @@ class PlaybackDialog(QDialog):
         elif block.is_video_initialized:
             reason = "Opened"
         values = {
+            "first_frame_ms": stream.first_frame_ms,
+            "stalls": block.buffering.stalls,
             "fallback": stream.fallback,
             "attempts": stream.attempts,
             "reason": reason,
@@ -260,6 +268,7 @@ class PlaybackDialog(QDialog):
         labels = {
             "Playwright unavailable": translate("Playback", "Playwright unavailable"),
             "Discovery timed out": translate("Playback", "Discovery timed out"),
+            "Feed failed": translate("Playback", "Feed failed"),
             "Browser failed": translate("Playback", "Browser failed"),
             "No compatible feed": translate("Playback", "No compatible feed"),
             "No media found": translate("Playback", "No media found"),

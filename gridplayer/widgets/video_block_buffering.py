@@ -32,6 +32,7 @@ class BufferingControl(VideoBlockPart):
         super().__init__(block)
 
         self.is_waiting = False
+        self.stalls = 0
 
         self._last_time_ms: int | None = None
 
@@ -115,5 +116,7 @@ class BufferingControl(VideoBlockPart):
         if is_waiting == self.is_waiting:
             return
 
+        if is_waiting:
+            self.stalls += 1
         self.is_waiting = is_waiting
         self._block.overlay.set_is_waiting(is_waiting)
