@@ -727,13 +727,15 @@ class _Settings:
         return _default_settings[setting]
 
     def _parse_list(self, setting_type, setting):
-        res_list = []
-
-        self.settings.beginGroup(setting)
-        res_list.extend(self.settings.value(key) for key in self.settings.childKeys())
-        self.settings.endGroup()
-
-        return setting_type(res_list)
+        # Resolver workers read from this same QSettings instance while
+        # the GUI updates recent files. Never change its current group.
+        prefix = setting + "/"
+        keys = [
+            key
+            for key in self.settings.allKeys()
+            if key.startswith(prefix) and "/" not in key[len(prefix) :]
+        ]
+        return setting_type([self.settings.value(key) for key in keys])
 
     def _parse_named_tuple(self, setting_type, setting):
         setting_value = self.settings.value(setting)
@@ -752,10 +754,8 @@ class _Settings:
         if not setting_value:
             return
 
-        self.settings.beginGroup(setting_name)
         for i, item in enumerate(setting_value):
-            self.settings.setValue(str(i), self._get_storage_value(item))
-        self.settings.endGroup()
+            self.settings.setValue(f"{setting_name}/{i}", self._get_storage_value(item))
 
     def _get_storage_value(self, setting_value):
         if isinstance(setting_value, Enum):

@@ -80,3 +80,20 @@ def test_a_short_finished_playlist_is_not_live(playlist_url):
 )
 def test_what_the_header_settles_on_its_own(playlist_url, header, expected):
     assert _is_live(playlist_url, _playlist(header)) is expected
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_direct_fixed_length_playlist_uses_media_window(playlist_url, ended):
+    from gridplayer.utils.url_resolve.stream_detect import is_http_live_stream
+
+    url = playlist_url(
+        _playlist(
+            "#EXT-X-MEDIA-SEQUENCE:1000\n", end="#EXT-X-ENDLIST\n" if ended else ""
+        )
+    )
+    assert (
+        is_http_live_stream(
+            url.split("?")[0] + "/feed.m3u8?token=test", session=Streamlink()
+        )
+        is not ended
+    )

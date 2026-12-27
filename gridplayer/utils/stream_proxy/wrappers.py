@@ -14,7 +14,14 @@ from xml.etree import ElementTree as ET
 
 from requests import Response
 from streamlink import StreamError
-from streamlink.stream.hls import M3U8, HLSStream, Key, parse_m3u8
+from streamlink.stream.hls import (
+    M3U8,
+    HLSStream,
+    HLSStreamReader,
+    HLSStreamWriter,
+    Key,
+    parse_m3u8,
+)
 from streamlink.stream.http import HTTPStream
 from streamlink.stream.wrappers import StreamIOIterWrapper, StreamIOThreadWrapper
 
@@ -569,7 +576,41 @@ def _server_time(response: Response) -> datetime:
     return datetime.now(UTC)
 
 
+class _LiveWriter(HLSStreamWriter):
+    """Streamlink concatenates segments. Check boundaries before they disappear."""
+
+    def iter_segment_content(self, segment, response):
+        from gridplayer.utils.stream_proxy.segment import inspect_segment
+
+        started = time.monotonic()
+        chunks = super().iter_segment_content(segment, response)
+        first = next(chunks, None)
+        if first is None:
+            return
+        reject = self.stream.reject_segment
+        if reject is not None:
+            sample = inspect_segment(
+                dict(response.headers),
+                first,
+                round((time.monotonic() - started) * 1000),
+            )
+            if sample.incompatible:
+                reject(sample)
+                response.close()
+                self.close()
+                return
+        yield first
+        yield from chunks
+
+
+class _LiveReader(HLSStreamReader):
+    __writer__ = _LiveWriter
+
+
 class HLSProxyLive(HLSStream):
+    __reader__ = _LiveReader
+    reject_segment = None
+
     @property
     def response(self):
         res = Response()

@@ -31,6 +31,10 @@ class QualityPressure:
     previous: int | None = None
     busy: int = 0
     calm: int = 0
+    # If a promotion immediately brings the drops back, spend longer at
+    # the lower resolution before paying for another reload.
+    promotion_watch: int = 0
+    recovery_samples: int = 15
 
     def reset_samples(self):
         self.previous = None
@@ -48,12 +52,21 @@ class QualityPressure:
         self.busy = self.busy + 1 if stressed else 0
         self.calm = self.calm + 1 if not waiting and not lost else 0
 
+        if self.promotion_watch:
+            self.promotion_watch -= 1
+            if not self.promotion_watch:
+                self.recovery_samples = 15
+
         old = self.limit
         if self.busy >= 3 and playing:
             lower = [height for height in heights if height < playing]
             if lower:
                 self.limit = max(lower)
-        elif self.limit and self.calm >= 15:
+                if self.promotion_watch:
+                    self.recovery_samples = min(60, self.recovery_samples * 2)
+                    self.promotion_watch = 0
+        elif self.limit and self.calm >= self.recovery_samples:
+            self.promotion_watch = 15
             higher = [height for height in heights if height > self.limit]
             self.limit = min(higher) if len(higher) > 1 else 0
 

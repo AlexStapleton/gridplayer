@@ -50,26 +50,30 @@ def is_hls_live_stream(
     with contextlib.closing(http_stream.open()) as stream:
         lines = (line.decode("utf-8") for line in stream)
 
-        first_lines = 20
-        playlist_header = "".join(itertools.islice(lines, first_lines))
+        return _live_playlist(lines)
 
-        if "#EXT-X-TWITCH-LIVE-SEQUENCE" in playlist_header:
-            return True
 
-        if "#EXT-X-PLAYLIST-TYPE:VOD" in playlist_header:
-            return False
+def _live_playlist(lines):
+    first_lines = 20
+    playlist_header = "".join(itertools.islice(lines, first_lines))
 
-        if re.search("#EXT-X-MEDIA-SEQUENCE:0$", playlist_header, re.M):
-            return False
+    if "#EXT-X-TWITCH-LIVE-SEQUENCE" in playlist_header:
+        return True
 
-        if not re.search(r"#EXT-X-MEDIA-SEQUENCE:[\d.]+$", playlist_header, re.M):
-            return False
+    if "#EXT-X-PLAYLIST-TYPE:VOD" in playlist_header:
+        return False
 
-        # A window that has moved past its first segment is what a live
-        # playlist looks like, but some hosts number a finished video from
-        # one. Only the end of the playlist tells them apart, since a
-        # finished one says so in its last line.
-        return not _has_endlist(itertools.chain(playlist_header.splitlines(), lines))
+    if re.search("#EXT-X-MEDIA-SEQUENCE:0$", playlist_header, re.M):
+        return False
+
+    if not re.search(r"#EXT-X-MEDIA-SEQUENCE:[\d.]+$", playlist_header, re.M):
+        return False
+
+    # A window that has moved past its first segment is what a live
+    # playlist looks like, but some hosts number a finished video from
+    # one. Only the end of the playlist tells them apart, since a
+    # finished one says so in its last line.
+    return not _has_endlist(itertools.chain(playlist_header.splitlines(), lines))
 
 
 def _has_endlist(lines) -> bool:
@@ -110,7 +114,7 @@ def is_http_live_stream(
     session: Streamlink | None = None,
     session_headers: dict[str, str] | None = None,
 ) -> bool:
-    """if there is a content-length header, it not a stream"""
+    """A live media playlist can have a fixed HTTP body length."""
 
     session = _session_for(session, session_headers)
 
@@ -119,5 +123,18 @@ def is_http_live_stream(
         if "text/html" in response.headers.get("Content-Type", ""):
             raise BadURLException(f"URL returned html page {url}")
         size = int(response.headers.get("Content-Length", 0))
+        if 0 < size <= FILE_HEAD and (
+            "mpegurl" in response.headers.get("Content-Type", "").lower()
+            or url.partition("?")[0].lower().endswith(".m3u8")
+        ):
+            # Reuse this GET. Require a complete bounded window, since the
+            # last line of a longer VOD playlist could be its ENDLIST.
+            body = response.raw.read(size, decode_content=False)
+            if len(body) == size and body.startswith(b"#EXTM3U"):
+                return _live_playlist(
+                    iter(
+                        body.decode("utf-8", errors="replace").splitlines(keepends=True)
+                    )
+                )
 
     return size == 0

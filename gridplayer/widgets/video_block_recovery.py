@@ -112,6 +112,7 @@ class RecoveryControl(VideoBlockPart):
         self._moved_from_ms = 0
         self._moved_at = 0.0
         self._last_time_ms = 0
+        self._live_clock = False
         self._cut_short_at_ms: int | None = None
 
         # how much of it has played since it was loaded
@@ -137,6 +138,7 @@ class RecoveryControl(VideoBlockPart):
     def stop(self):
         """Count down to nothing: the block is letting its player go."""
 
+        self._cut_short_at_ms = None
         self._retry_timer.stop()
         self._skip_timer.stop()
         self._stall_timer.stop()
@@ -145,6 +147,7 @@ class RecoveryControl(VideoBlockPart):
         """The video has just loaded: watched from where it is, for it stopping
         or starting over."""
 
+        self._live_clock = False
         self._last_time_ms = self._block.time
         self._cut_short_at_ms = None
         self._played_ms = 0
@@ -156,6 +159,9 @@ class RecoveryControl(VideoBlockPart):
         if it's a second on or a jump."""
 
         last_time_ms, self._last_time_ms = self._last_time_ms, time_ms
+
+        if self._block.is_live and time_ms > last_time_ms:
+            self._live_clock = True
 
         if self._has_started_over(last_time_ms, time_ms):
             self._cut_short_at_ms = last_time_ms
@@ -191,7 +197,7 @@ class RecoveryControl(VideoBlockPart):
         )
 
     def _tell_cut_short(self):
-        if not self._is_stall_watched():
+        if self._cut_short_at_ms is None or not self._is_stall_watched():
             return
 
         # loaded again from where it got to, not from where it started over
@@ -210,6 +216,13 @@ class RecoveryControl(VideoBlockPart):
     def _check_stall(self):
         block = self._block
 
+        if block.is_closing or block.video_params is None:
+            self._stall_timer.stop()
+            return
+        if block.video_params.is_paused or block.sync.is_held:
+            self._moved_at = time.monotonic()
+            return
+
         if self._is_sound_lost():
             self._stall_timer.stop()
 
@@ -220,27 +233,38 @@ class RecoveryControl(VideoBlockPart):
             block.video_driver_error(translate("Video Error", "Can't play the sound"))
             return
 
-        if not self._is_stall_watched():
+        if block.is_live:
+            # A live driver may never report a clock. Require a clock that
+            # has advanced and a sustained wait before attempting a reload.
+            if not (
+                self._live_clock
+                and block.video_driver is not None
+                and block.is_video_initialized
+                and not block.is_error
+                and not block.is_stopped
+                and not block.is_playing_file
+            ):
+                self._stall_timer.stop()
+                return
+            if not block.buffering.is_waiting:
+                self._moved_at = time.monotonic()
+                return
+        elif not self._is_stall_watched():
             self._stall_timer.stop()
             return
-
-        # held by the viewer, or where it stops anyway: from when it goes on
-        if block.video_params.is_paused or block.time >= (
-            block.loop_end - STALL_END_MARGIN_MS
+        elif (
+            not block.is_seek_on_its_way
+            and block.time >= block.loop_end - STALL_END_MARGIN_MS
         ):
             self._moved_at = time.monotonic()
             return
 
         stalled_s = time.monotonic() - self._moved_at
-
-        # turned away fetching it since it loaded: the next bit of it, most
-        # likely, the link of no more use
-        if block.stream.proxy_failure() is not None:
-            is_stalled = stalled_s >= STALLED_AFTER_FAILURE_S
-        else:
-            is_stalled = stalled_s >= Settings().get("network/buffering_timeout")
-
-        if not is_stalled:
+        failure = block.stream.proxy_failure()
+        timeout = Settings().get("network/buffering_timeout")
+        if failure is not None and failure.at >= self._moved_at:
+            timeout = min(timeout, STALLED_AFTER_FAILURE_S)
+        if stalled_s < timeout:
             return
 
         self._stall_timer.stop()
@@ -249,6 +273,9 @@ class RecoveryControl(VideoBlockPart):
 
         # what the proxy was told goes with it, see VideoBlockStatus.player_error;
         # marked for translation where the players say it
+        if not block.is_live and block.is_seek_on_its_way:
+            # Late reports can still refer to the previous playback position.
+            block.video_params.current_position = block.arriving_time
         block.video_driver_error("Buffering timeout")
 
     def _is_sound_lost(self) -> bool:
@@ -263,9 +290,7 @@ class RecoveryControl(VideoBlockPart):
         )
 
     def _is_stall_watched(self) -> bool:
-        """A network video playing, of a length: a live stream's time is no
-        measure (see VLC's cb_playing), and the drivers wait on it themselves
-        after a pause."""
+        """A finite network video. Live clocks are checked separately."""
 
         block = self._block
 
@@ -279,6 +304,10 @@ class RecoveryControl(VideoBlockPart):
             # with none known, there is no telling the end from a stop
             and block.video_driver.length > 0
         )
+
+    @property
+    def is_reconnecting(self):
+        return self._retry_timer.isActive()
 
     def stop_retry_countdown(self):
         """The reload counted down to is being made now, the tries kept."""

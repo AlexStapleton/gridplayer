@@ -113,14 +113,11 @@ class StreamControl(VideoBlockPart):
 
     def _check_segment(self):
         block = self._block
-        if (
-            block.is_closing
-            or block.is_error
-            or block.is_video_initialized
-            or block.is_stopped
-        ):
+        if block.is_closing or block.is_error or block.is_stopped:
             self._segment_timer.stop()
             return
+        if block.is_video_initialized and self._segment_timer.interval() != 2000:
+            self._segment_timer.setInterval(2000)
         failure = self.proxy_failure()
         if failure and failure.media_format:
             self._segment_timer.stop()
@@ -243,6 +240,10 @@ class StreamControl(VideoBlockPart):
             dialog = PlaybackDialog(self._block)
         dialog.show()
         dialog.raise_()
+
+    @property
+    def pressure_limit(self):
+        return self._pressure.limit
 
     def watch_pressure(self):
         self._pressure_timer.stop()

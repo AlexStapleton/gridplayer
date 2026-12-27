@@ -104,7 +104,11 @@ def test_tile_never_exports_source_or_assumes_hardware():
     )
     block = NS(
         buffering=NS(stalls=0, is_waiting=False),
-        stream=NS(first_frame_ms=20, pane_height_px=300),
+        stream=NS(first_frame_ms=20, pane_height_px=300, pressure_limit=0),
+        recovery=NS(is_reconnecting=False, retries=1),
+        sync=NS(is_held=False),
+        is_stopped=False,
+        is_error=False,
         video_driver=frame,
         is_video_initialized=True,
         video_params=NS(uri=secret, is_paused=False),
@@ -114,6 +118,13 @@ def test_tile_never_exports_source_or_assumes_hardware():
     assert secret not in json.dumps(report)
     assert report["player"] == "VLC"
     assert report["video_height"] == 600
+    assert report["state"] == "playing"
+    block.stream.pressure_limit = 360
+    assert tile_report(block)["state"] == "reduced"
+    block.buffering.is_waiting = True
+    assert tile_report(block)["state"] == "buffering"
+    block.recovery.is_reconnecting = True
+    assert tile_report(block)["state"] == "retry"
 
 
 def test_resource_check():

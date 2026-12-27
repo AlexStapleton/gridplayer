@@ -57,3 +57,15 @@ def test_report_only_exports_known_fields_and_values():
         "rule": 1,
         "audio": 0,
     }
+
+
+def test_repeated_overload_cools_down_before_upgrading_again():
+    pressure = QualityPressure(limit=360)
+    for delay in (15, 30, 60, 60):
+        for _ in range(delay - 1):
+            assert not pressure.update(0, False, (360, 720), 360)
+        assert pressure.update(0, False, (360, 720), 360)
+        assert pressure.limit == 0
+        for _ in range(3):
+            pressure.update(None, True, (360, 720), 720)
+        assert pressure.limit == 360

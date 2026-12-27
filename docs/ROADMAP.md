@@ -36,8 +36,11 @@ The [implementation tracker](plans/BROWSER_STREAMS.md#phase-progress) records wh
 - [x] Resume a refused file range after a single URL renewal. Check the offset, total length and available file validator before continuing.
 - [ ] [Repeat the two-video YouTube seek test on Windows](plans/BROWSER_STREAMS.md#youtube-seek-retest). Check whether playback resumes after a forward or backward seek while the other tile advances.
 - [x] Offer optional quality reduction and recovery under sustained playback pressure.
-- [ ] Test discontinuities, audio synchronization, changes in media format after startup and repeated expiry. Compare native HLS where supported.
-- [ ] Run at least 50 open, reload and close cycles per player. Check memory growth, remaining browser processes and the effect on neighboring tiles.
+- [x] Recover a frozen live playlist after sustained buffering when the clock previously advanced. Keep paused and sync-held tiles out of recovery.
+- [x] Show per-tile playback state and slow repeated Auto quality upgrades after a failed promotion.
+- [x] Test discontinuities, audio synchronization, changes in media format after startup and repeated expiry. Compare native HLS where supported.
+- [x] Run at least 50 open, reload and close cycles per player. Check memory growth, remaining browser processes and the effect on neighboring tiles.
+- [ ] Investigate [private memory growth during repeated reloads](plans/BROWSER_STREAMS.md#phase-4-recovery-tests). Compare settled memory with and without browser discovery.
 - [ ] Run extended live grids on both Windows machines before adjusting timeout or retry defaults.
 
 ### Phase 5 — Windows distribution

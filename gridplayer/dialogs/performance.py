@@ -52,6 +52,27 @@ def summarize(samples):
     return result
 
 
+def tile_state(block):
+    if block.recovery.is_reconnecting:
+        return "retry"
+    if block.is_error:
+        error = block.status.last_error
+        if error and error.is_network:
+            return "network"
+        return "error"
+    if block.is_stopped:
+        return "stopped"
+    if not block.is_video_initialized:
+        return "opening"
+    if block.video_params.is_paused or block.sync.is_held:
+        return "paused"
+    if block.buffering.is_waiting:
+        return "buffering"
+    if block.stream.pressure_limit:
+        return "reduced"
+    return "playing"
+
+
 def tile_report(block):
     data = {
         "stalls": block.buffering.stalls,
@@ -89,7 +110,10 @@ def tile_report(block):
         "mpeg2video",
     }:
         report["codec"] = codec
-    report["playing"] = block.is_video_initialized and not block.video_params.is_paused
+    report["state"] = tile_state(block)
+    report["playing"] = report["state"] in {"playing", "reduced"}
+    report["retries"] = block.recovery.retries
+    report["pressure_limit"] = block.stream.pressure_limit
     return report
 
 
@@ -99,13 +123,14 @@ class PerformanceDialog(QDialog):
         self.ctx = context
         self.monitor = Monitor()
         self.setWindowTitle(translate("Performance", "Performance"))
-        self.resize(800, 500)
+        self.resize(960, 500)
         layout = QVBoxLayout(self)
         self.info = QLabel()
         self.info.setWordWrap(True)
         layout.addWidget(self.info)
         columns = (
             translate("Performance", "Tile"),
+            translate("Performance", "Status"),
             translate("Performance", "Video"),
             translate("Performance", "Codec"),
             translate("Performance", "Decoder"),
@@ -113,8 +138,20 @@ class PerformanceDialog(QDialog):
             translate("Performance", "Stalls"),
             translate("Performance", "First frame (ms)"),
         )
+        self.states = {
+            "retry": translate("Performance", "Retrying"),
+            "network": translate("Performance", "Network error"),
+            "error": translate("Performance", "Failed"),
+            "stopped": translate("Performance", "Stopped"),
+            "opening": translate("Performance", "Opening"),
+            "paused": translate("Performance", "Paused"),
+            "buffering": translate("Performance", "Buffering"),
+            "reduced": translate("Performance", "Reduced quality"),
+            "playing": translate("Performance", "Playing"),
+        }
         self.table = QTableWidget(0, len(columns))
         self.table.setHorizontalHeaderLabels(columns)
+        self.table.setColumnWidth(1, 145)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setStretchLastSection(True)
@@ -345,6 +382,7 @@ class PerformanceDialog(QDialog):
             decoder = t.get("decoder")
             row = (
                 i + 1,
+                self.states[t["state"]],
                 size,
                 t.get("codec"),
                 "CPU" if decoder == "no" else decoder,

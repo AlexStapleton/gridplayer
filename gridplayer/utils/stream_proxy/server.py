@@ -340,6 +340,11 @@ class StreamProxyServer(LocalHTTPServer):
             return None
 
         with self._streams_lock:
+            # Another tile can finish renewal while a slower playlist is
+            # fetched. Never overwrite the newer mapping with a stale result.
+            current = self._streams.get(stream_id)
+            if current is not stream:
+                return current
             self._streams[stream_id] = fresh_stream
 
         return fresh_stream
@@ -795,6 +800,13 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
 
         self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR)
 
+    def _reject_segment(self, query, sample):
+        self._log.warning("Incompatible HLS segment %s", sample)
+        self.server.note_sample(query, sample)
+        self.server.note_failure(
+            query, ProxyFailure(url="", media_format=sample.media_format)
+        )
+
     def _relay_stream(
         self,
         stream: HTTPStreamProxy,
@@ -808,6 +820,8 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
         """
 
         try:
+            if segment_query and isinstance(stream, HLSProxyLive):
+                stream.reject_segment = partial(self._reject_segment, segment_query)
             started = time.monotonic()
             with StreamReader(stream, request_headers) as (response, chunks):
                 if (
@@ -826,6 +840,9 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
                     try:
                         first = next(chunks)
                     except StreamError:
+                        if self.server.rejected(segment_query):
+                            self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                            return None
                         if isinstance(stream, HLSProxyLive):
                             # Streamlink reports an expired manifest as an empty
                             # reader. Preserve live EOF so the player can renew
@@ -837,15 +854,11 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
                         first,
                         round((time.monotonic() - started) * 1000),
                     )
-                    self.server.note_sample(segment_query, sample)
                     if sample.incompatible:
-                        self._log.warning("Incompatible HLS segment %s", sample)
-                        self.server.note_failure(
-                            segment_query,
-                            ProxyFailure(url="", media_format=sample.media_format),
-                        )
+                        self._reject_segment(segment_query, sample)
                         self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
                         return None
+                    self.server.note_sample(segment_query, sample)
                     chunks = chain((first,), chunks)
                 self._safe_relay_response(response, chunks)
 

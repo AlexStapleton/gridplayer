@@ -66,6 +66,9 @@ def block(mocker):
     block.is_error = False
     block.is_stopped = False
     block.is_live = False
+    block.is_closing = False
+    block.sync.is_held = False
+    block.buffering.is_waiting = False
     block.is_seek_on_its_way = False
     block.stream.proxy_failure.return_value = None
     block.stream.sound_failure.return_value = None
@@ -96,7 +99,9 @@ def test_loading_starts_the_watch(block, clock):
 
 def test_turned_away_it_is_tried_again_soon(block, clock):
     block.recovery.watch_stalls()
-    block.stream.proxy_failure.return_value = ProxyFailure(url="u", status=403)
+    block.stream.proxy_failure.return_value = ProxyFailure(
+        url="u", status=403, at=clock.now
+    )
 
     _after(clock, block, STALLED_AFTER_FAILURE_S - 1)
     assert not _told(block)
@@ -395,4 +400,61 @@ def test_with_its_sound_it_is_left_playing(block, clock):
 
     _after(clock, block, 5)
 
+    assert not _told(block)
+
+
+def test_live_clock_freeze_needs_both_progress_and_buffering(block, clock):
+    block.is_live = True
+    block.video_driver.length = 0
+    block.recovery.watch_stalls()
+    block.recovery.note_time(61_000)
+    _after(clock, block, 40)
+    assert not _told(block)
+    block.buffering.is_waiting = True
+    _after(clock, block, 29)
+    assert not _told(block)
+    _after(clock, block, 1)
+    block.video_driver_error.assert_called_once_with("Buffering timeout")
+
+
+def test_live_discontinuity_and_new_load_reset_watch(block, clock):
+    block.is_live = True
+    block.buffering.is_waiting = True
+    block.recovery.watch_stalls()
+    block.recovery.note_time(61_000)
+    _after(clock, block, 25)
+    block.recovery.note_time(500)
+    _after(clock, block, 12)
+    block.recovery.watch_stalls()
+    _after(clock, block, 45)
+    assert not _told(block)
+
+
+def test_sync_hold_does_not_spend_retry_budget(block, clock):
+    block.sync.is_held = True
+    block.recovery.watch_stalls()
+    _after(clock, block, 60)
+    block.sync.is_held = False
+    _after(clock, block, 12)
+    assert not _told(block)
+
+
+def test_late_seek_report_does_not_change_resume_target(block, clock):
+    block.is_seek_on_its_way = True
+    block.arriving_time = 200_000
+    block.time = LENGTH_MS - 50
+    block.recovery.watch_stalls()
+    _after(clock, block, 30)
+    assert _told(block)
+    assert block.video_params.current_position == 200_000
+
+
+def test_recovered_proxy_failure_does_not_shorten_a_later_stall(block, clock):
+    block.recovery.watch_stalls()
+    block.stream.proxy_failure.return_value = ProxyFailure(
+        url="u", status=403, at=clock.now
+    )
+    clock.now += 5
+    block.recovery.note_time(65_000)
+    _after(clock, block, 12)
     assert not _told(block)

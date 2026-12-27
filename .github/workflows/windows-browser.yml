@@ -113,6 +113,8 @@ jobs:
 
           Choose **Settings → Advanced → Performance** for quality profiles. Custom preserves existing settings. Automatic selects a starting profile for UHD 620 or RTX 5070 Ti. Open **Performance** from the player menu for live diagnostics and JSON export. Start with an empty grid to benchmark a local clip.
 
-          Includes optional Playwright discovery for authorized sources, feed selection and YouTube seek recovery. Hardware profiles still need calibration on both target machines.
+          **New in 0.9.0** — GridPlayer can recover stalled live tiles independently, preserve seek targets during stream renewal and flag incompatible HLS segments during playback. Per-tile diagnostics show recovery status and resource pressure cooldowns.
+
+          **Known issue** — Private memory grew during 50 open, reload and close cycles with both MPV and VLC on Linux. Windows 11 hardware calibration is pending on both target machines. [Recovery test results](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/BROWSER_STREAMS.md#phase-4-recovery-tests)
 
           [Benchmark instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/BROWSER_STREAMS.md#run-the-portable-benchmark)"

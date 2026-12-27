@@ -16,7 +16,7 @@ SETTINGS = {
     # The proxy sees each playlist request, so renewal can be observed.
     "streaming/hls_via_streamlink": False,
     "video_defaults/network_retry_mode": "times",
-    "video_defaults/network_retry_times": 1,
+    "video_defaults/network_retry_times": 2,
 }
 
 
@@ -60,7 +60,7 @@ def scenario(d):
                 return self.reply(
                     feeds[name].playlist(), "application/vnd.apple.mpegurl"
                 )
-            if version == "1" and file.endswith(".ts"):
+            if version == str(generation) and file.endswith(".ts"):
                 renewed.add(name)
             self.path = "/" + file
             return super().do_GET()
@@ -78,31 +78,41 @@ def scenario(d):
     tiles = [d.wait_for_cell(name, timeout=45) for name in feeds]
     healthy = d.wait_for_cell("feature.mkv")
     d.check("both streams are live", all(tile.is_live for tile in tiles))
-    before = healthy.time
-    started = monotonic()
-    generation = 1
-    d.wait_until(lambda: denied == set(feeds), "both manifests expired")
-    d.wait_until(lambda: renewed == set(feeds), "both fetched new segments", timeout=45)
-    d.check(
-        "healthy tile advanced", healthy.is_playable and healthy.time > before + 1000
-    )
 
     def moving(tile, frame):
         current = _picture(tile)
         return tile.is_playable and current and current != frame
 
-    for tile in tiles:
-        frame = _picture(tile)
+    for generation in (1, 2):
+        before = healthy.time
+        started = monotonic()
+        denied.clear()
+        renewed.clear()
+        d.wait_until(lambda: denied == set(feeds), "both manifests expired")
         d.wait_until(
-            lambda tile=tile, frame=frame: moving(tile, frame),
-            "live picture moves",
+            lambda: renewed == set(feeds), "both fetched new segments", timeout=45
         )
-    d.check(
-        "one discovery per page per generation",
-        pages == {"north": 2, "south": 2},
-        dict(pages),
-    )
-    d.note(f"recovered in {monotonic() - started:.1f} seconds")
+        d.check(
+            "healthy tile advanced",
+            healthy.is_playable and healthy.time > before + 1000,
+        )
+
+        for tile in tiles:
+            frame = _picture(tile)
+            d.wait_until(
+                lambda tile=tile, frame=frame: moving(tile, frame),
+                "live picture moves",
+            )
+        d.check(
+            "one discovery per page per generation",
+            pages == dict.fromkeys(feeds, generation + 1),
+            dict(pages),
+        )
+        d.note(f"recovered in {monotonic() - started:.1f} seconds")
+
+        if generation == 1:
+            # Let the shared ten-second resolution cooldown expire.
+            d.wait(12)
 
     d.open(f"{base}/hanging")
     if d.wait_until(hanging.is_set, "browser navigation pending"):

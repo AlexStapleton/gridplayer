@@ -101,6 +101,11 @@ def scenario(d):
             dialog.report,
         )
         dialog.close()
+        bad = True
+        d.wait_until(
+            lambda tile=tile: tile.is_error, "invalid media after startup", timeout=30
+        )
+        d.check("midstream format failure", tile.status.last_error.code == "GIF")
         d.act(tile, "Stop")
         d.change_setting("streaming/hls_via_streamlink", True)
 

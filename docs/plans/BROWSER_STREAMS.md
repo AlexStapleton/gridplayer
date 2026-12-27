@@ -4,7 +4,27 @@ The fork keeps GridPlayer's existing URL resolution, streaming proxy and playbac
 
 ## Current status
 
-**[Download GridPlayer 0.8.0 for Windows x64](https://github.com/AlexStapleton/gridplayer/releases/download/v0.8.0-windows/GridPlayer-0.8.0-win64-browser-portable.zip)**. This portable fork includes Phase 3 [performance profiles](#performance-profiles), the [portable benchmark](#run-the-portable-benchmark) and the YouTube seek fix. Hardware calibration and the original stream retests remain open.
+**[Download GridPlayer 0.9.0 for Windows x64](https://github.com/AlexStapleton/gridplayer/releases/download/v0.9.0-windows/GridPlayer-0.9.0-win64-browser-portable.zip)**. This release adds [live stream recovery](#phase-4-recovery-tests) and per-tile diagnostics alongside [performance profiles](#performance-profiles), the [portable benchmark](#run-the-portable-benchmark) and the YouTube seek fix. Hardware calibration and the original stream retests remain open.
+
+### Phase 4 recovery tests
+
+GridPlayer 0.9.0 includes these changes. Tests used generated local media with software decoding on Linux. The Windows hardware runs and the two original YouTube links remain open.
+
+| Test | MPV | VLC |
+| --- | --- | --- |
+| [Frozen live playlist](../../tests/real_app/live_stall.py), 5 s test timeout | Moving again after about 14 s, one retry | Moving again after about 10 s, one retry |
+| [Two concurrent expirations](../../tests/real_app/browser_recovery.py) on two feeds, playlist proxy | 5.6 s then 6.1 s | 6.7 s then 7.0 s |
+| [Same expirations via Streamlink](../../tests/real_app/browser_recovery_streamlink.py) | 18.6 s then 16.1 s | 16.8 s then 17.1 s |
+| [Timestamp reset](../../tests/real_app/live_discontinuity.py) on Direct, playlist proxy and Streamlink | All three advanced with audio tracks | All three advanced with audio tracks |
+| [Video replaced by GIF data after startup](../../tests/real_app/browser_segments.py) | Both HLS paths stopped with a format error | Both HLS paths stopped with a format error |
+
+The freeze test includes time to play through the existing buffer. Both players kept the neighboring tile running. The expiry tests separated the two rounds by 12 seconds after recovery. The proxy shares a lookup during its ten-second cooldown. A late renewal cannot overwrite a newer mapping. MPV also passed the [refused seek](../../tests/real_app/seek_renewal.py) and [separate audio synchronization](../../tests/real_app/scenarios/mpv_streams.py) checks. The latter checks player-reported timing within 100 ms, without physical audio output.
+
+In the [50-cycle test](../../tests/real_app/browser_churn.py), both players opened, reloaded and closed a browser tile while the other video advanced. After each close only the player process remained. MPV private memory rose from 257.9 MiB at cycle 10 to 310.7 MiB at cycle 50. VLC rose from 196.5 to 346.8 MiB on the repeat. These immediate readings warrant a longer test with idle checkpoints. They do not establish the cause.
+
+An initial VLC run logged a fallback and two extra page requests in one cycle. The recent-file code now uses full keys so it cannot redirect simultaneous settings reads by changing the shared group. A regression test reproduces that race independently. The repeat passed every cycle, but the original fallback cause remains uncertain.
+
+**Performance** shows the state and retry count in exported reports. With pressure reduction enabled, repeated overload shortly after an upgrade extends the next recovery wait from 30 to 60 and then 120 seconds. Stable playback restores the original wait. Manual quality selections stay fixed. The network timeout and retry defaults are unchanged.
 
 ### Phase 2 playback comparison
 
@@ -49,7 +69,7 @@ The [roadmap](../ROADMAP.md#browser-streams-and-windows-performance) tracks the 
 | Phase 1 · Browser discovery | Opt-in Playwright, isolated sessions and handoff to the existing resolvers and players | Confirm each authorized source with a real feed |
 | Phase 2 · Selection and diagnostics | Browser Feed ranking, preview hints, track details, Auto fallback, Retry With and sanitized reports | Complete. See the [playback comparison](#phase-2-playback-comparison). |
 | Phase 3 · Hardware tuning | [Profiles](#performance-profiles), decoder and resource readings, report export and [two grid benchmarks](#windows-11-validation) | Measure UHD 620 and RTX 5070 Ti decoding, dropped frames and resource use at 1, 4, 9 and 16 tiles for Build 4 |
-| Phase 4 · Live recovery and resource management | Shared renewal, cancellation, optional quality reduction and incompatible segment detection | Test discontinuities, synchronization and longer sessions in Builds 3 and 5 |
+| Phase 4 · Live recovery and resource management | Shared renewal, cancellation, optional quality reduction and incompatible segment detection | [Recovery checks](#phase-4-recovery-tests), memory investigation and Windows endurance tests |
 | Phase 5 · Windows distribution | Portable x64 workflow with packaged Edge discovery, VLC and MPV checks | Retest on Windows 11 and validate the installer in Build 5 |
 
 ## Progress log
@@ -69,6 +89,7 @@ Use this file as the shared tracker. After each change or test, update **Current
 | 2026-12-27 | Phase 2 complete | 1,919 regression tests passed with one macOS-only skip. MPV and VLC passed the feed selection and HLS checks. [Windows run 52074633989](https://github.com/AlexStapleton/gridplayer/actions/runs/52074633989) packaged `cf2067e1` with the seek fix. | Retest both videos and measure hardware decoding on Windows 11. |
 | 2026-12-27 | Phase 3 · Local verification | 1,098 focused tests passed. The [real-app scenario](../../tests/real_app/performance.py) ran all four stages with software MPV and VLC, exported reports and checked cleanup after completion and cancellation. A local Playwright HLS run with Efficiency selected 720p in a 1080-pixel tile and recorded zero browser processes during playback. | Collect native Windows 11 measurements before changing defaults. |
 | 2026-12-27 | 0.8.0 Windows x64 | [Tagged source](https://github.com/AlexStapleton/gridplayer/tree/v0.8.0-windows) passed 1,259 focused tests on Linux. The [Windows build](https://github.com/AlexStapleton/gridplayer/actions/runs/52152781440) passed packaged player, performance counter, Node and Edge checks. The initial publishing step failed. The [successful retry](https://github.com/AlexStapleton/gridplayer/actions/runs/52153470308) preserved the ZIP and verified its SHA-256 before publishing. | Run the [portable benchmark](#run-the-portable-benchmark) on both Windows 11 machines. |
+| 2026-12-27 | Phase 4 · Local checks | 1,282 focused tests passed with one platform skip. Both players passed the frozen playlist, repeated expiry and timestamp reset tests. | Investigate memory growth and run Windows endurance tests. |
 
 ## Build 1 — implemented and tested
 
@@ -260,7 +281,7 @@ Ruff lint and formatting, Markdown lint, lock consistency and Git whitespace che
 
 ## Download the Windows test ZIP
 
-[Download the 0.8.0 portable ZIP](https://github.com/AlexStapleton/gridplayer/releases/download/v0.8.0-windows/GridPlayer-0.8.0-win64-browser-portable.zip) or [view the release and SHA-256 checksum](https://github.com/AlexStapleton/gridplayer/releases/tag/v0.8.0-windows). Extract the entire folder and start GridPlayer.exe. Keep portable_data in place.
+[Download the 0.9.0 portable ZIP](https://github.com/AlexStapleton/gridplayer/releases/download/v0.9.0-windows/GridPlayer-0.9.0-win64-browser-portable.zip) or [view the release and SHA-256 checksum](https://github.com/AlexStapleton/gridplayer/releases/tag/v0.9.0-windows). Extract the entire folder and start GridPlayer.exe. Keep portable_data in place.
 
 ### Build another test ZIP
 

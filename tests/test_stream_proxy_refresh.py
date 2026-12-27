@@ -499,3 +499,19 @@ def test_feeds_of_one_page_renew_separately(proxy):
         origin = StreamOrigin(PAGE_URL, "best", browser_feed=feed)
         streams = server._refresh_source(origin)
         assert streams["best"].fragments[0].url.endswith(feed)
+
+
+def test_slow_refresh_cannot_overwrite_newer_mapping(proxy, mocker):
+    server = proxy(mocker.Mock())
+    stream = _dash_stream("old")
+    key = server._add_stream(stream)
+    latest = _dash_stream("latest")
+
+    def concurrent_refresh(origin):
+        with server._streams_lock:
+            server._streams[key] = latest
+        return Streams({"best": _dash_stream("intermediate")})
+
+    mocker.patch.object(server, "_refresh_source", side_effect=concurrent_refresh)
+    assert server.refresh_stream(key, stale=stream) is latest
+    assert server.get_stream(key) is latest

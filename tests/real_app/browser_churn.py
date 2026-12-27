@@ -28,7 +28,7 @@ def _browser_children():
 def scenario(d):
     # Keep the window alive between cycles without adding another browser.
     d.open(d.media.feature)
-    d.wait_for_cell("feature.mkv")
+    neighbor = d.wait_for_cell("feature.mkv")
     hits = []
 
     class Counted(Page):
@@ -39,7 +39,9 @@ def scenario(d):
 
     base = d.serve(d.media.root, Counted)
     samples = []
-    for i in range(int(os.environ.get("GP_CHURN_CYCLES", "5"))):
+    for _ in range(int(os.environ.get("GP_CHURN_CYCLES", "5"))):
+        lookups = len(hits)
+        before = neighbor.time
         d.open(f"{base}/watch")
         tile = d.wait_for_cell("watch")
         previous = tile.video_driver
@@ -52,6 +54,14 @@ def scenario(d):
         d.act(tile, "Close")
         d.wait_until(lambda: len(d.cells) == 1, "tile closed")
         d.wait_until(lambda: not list(_browser_children()), "browser and driver exited")
-        d.check("one lookup per open and reload", len(hits) == 2 * (i + 1), len(hits))
+        d.check(
+            "one lookup per open and reload",
+            len(hits) - lookups == 2,
+            len(hits) - lookups,
+        )
+        d.check(
+            "neighbor still playing",
+            neighbor.is_video_initialized and neighbor.time != before,
+        )
         samples.append(usage())
         (Path(d.out) / "usage.json").write_text(json.dumps(samples, indent=2))

@@ -442,3 +442,28 @@ class TestMigrateResolverPatterns:
 
         assert not settings.settings.contains(self.NEW)
         assert not settings.settings.contains(self.OLD)
+
+
+def test_recent_list_does_not_redirect_concurrent_resolver_reads(tmp_path):
+    from gridplayer.models.recent_list import RecentListVideos
+
+    settings = _make_settings(tmp_path, {"streaming/performance_profile": "balanced"})
+    readings = []
+
+    class Interleaved(QSettings):
+        def setValue(self, key, value):
+            readings.append(settings.get("streaming/performance_profile"))
+            super().setValue(key, value)
+
+        def value(self, key, *args, **kwargs):
+            if key != "streaming/performance_profile":
+                readings.append(settings.get("streaming/performance_profile"))
+            return super().value(key, *args, **kwargs)
+
+    settings.settings = Interleaved(
+        str(tmp_path / "settings.ini"), QSettings.Format.IniFormat
+    )
+    links = ["https://example.org/left", "https://example.org/right"]
+    settings.set("recent_list_videos", RecentListVideos(links))
+    assert list(settings.get("recent_list_videos")) == links
+    assert readings == ["balanced"] * 4
