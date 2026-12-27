@@ -10,6 +10,7 @@ output was redirected: then the report goes into self-check.txt in the user
 data folder (portable_data in the portable zip).
 """
 
+import os
 import sys
 import time
 from functools import partial
@@ -34,6 +35,9 @@ def run_self_check(files: list[str]) -> int:
         Check("MPV", _check_mpv),
         Check("yt-dlp", _check_ytdlp),
     ]
+
+    if os.getenv("GP_CHECK_BROWSER") == "1":
+        checks.append(Check("Playwright", _check_browser))
 
     for file in files:
         # native: VLC on Windows takes no C:/ path
@@ -272,3 +276,44 @@ def _decoded(frames: int, has_audio: bool) -> CheckResult:
         return _passed("picture and sound decoded")
 
     return _failed(f"{frames} frames, {'' if has_audio else 'no '}sound decoded")
+
+
+def _check_browser() -> CheckResult:
+    """Exercise the bundled driver, installed browser and JavaScript discovery."""
+    import asyncio
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    from gridplayer.utils.url_resolve.resolver_browser import _discover
+
+    class LocalPage(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/":
+                body = b"<script>fetch('/clip.m3u8')</script>"
+                mime = "text/html"
+            elif self.path == "/clip.m3u8":
+                body = b"#EXTM3U\n#EXT-X-ENDLIST\n"
+                mime = "application/vnd.apple.mpegurl"
+            else:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), LocalPage) as server:
+        base = f"http://127.0.0.1:{server.server_port}/"
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            results = asyncio.run(_discover(base, lambda: None))
+        finally:
+            server.shutdown()
+            thread.join()
+    if any(url == base + "clip.m3u8" and kind == "hls" for url, (kind, _) in results):
+        return _passed("Discovered local HLS via JavaScript")
+    return _failed("Local HLS was not discovered")

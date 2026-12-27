@@ -77,3 +77,15 @@ def test_names_the_yt_dlp_in_use():
 
     assert result.status is CheckStatus.PASSED
     assert result.summary.startswith(f"{yt_dlp.version.__version__} (bundled)")
+
+
+def test_browser_check_is_opt_in(checks, capsys):
+    def browser():
+        return CheckResult(CheckStatus.FAILED, "browser unavailable")
+
+    checks.setattr(self_check, "_check_browser", browser)
+    checks.delenv("GP_CHECK_BROWSER", raising=False)
+    assert self_check.run_self_check([]) == 0
+    checks.setenv("GP_CHECK_BROWSER", "1")
+    assert self_check.run_self_check([]) == 1
+    assert "[fail] Playwright: browser unavailable" in capsys.readouterr().out

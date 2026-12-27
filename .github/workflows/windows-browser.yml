@@ -38,7 +38,9 @@ jobs:
           command -v 7z
           test -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
       - name: Build x64 browser package
-        run: just build-win-browser
+        run: |
+          just build-win-browser
+          mv dist/*-win64-browser-portable.zip "dist/GridPlayer-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:8}-win64-browser-portable.zip"
       - name: Verify packaged browser driver and play a clip with VLC and MPV
         run: |
           7z x -bd -o"$RUNNER_TEMP/portable" dist/*-win64-browser-portable.zip > /dev/null
@@ -50,6 +52,16 @@ jobs:
             > "$RUNNER_TEMP/self-check.txt" || failed=1
           cat "$RUNNER_TEMP/self-check.txt"
           cat "$app/portable_data/self-check.txt" 2> /dev/null || true
+          [ -z "$failed" ]
+      - name: Discover a local JavaScript stream with packaged Playwright and Edge
+        env:
+          GP_CHECK_BROWSER: '1'
+        run: |
+          app="$RUNNER_TEMP/portable/GridPlayer"
+          "$app/GridPlayer.exe" --self-check "$PWD/tests/data/self_check.mp4" \
+            > "$RUNNER_TEMP/discovery.txt" || failed=1
+          cat "$RUNNER_TEMP/discovery.txt" "$app/portable_data/self-check.txt" 2> /dev/null || true
+          grep -q "Discovered local HLS" "$RUNNER_TEMP/discovery.txt" "$app/portable_data/self-check.txt" 2> /dev/null
           [ -z "$failed" ]
       - name: Upload portable ZIP
         uses: actions/upload-artifact@v7
