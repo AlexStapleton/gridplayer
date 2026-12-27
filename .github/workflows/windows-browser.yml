@@ -16,7 +16,6 @@ concurrency:
 
 jobs:
   portable:
-    if: github.event.head_commit.message != 'build-publish-080'
     runs-on: windows-latest
     outputs:
       package: ${{ steps.package.outputs.name }}
@@ -117,44 +116,3 @@ jobs:
           Includes optional Playwright discovery for authorized sources, feed selection and YouTube seek recovery. Hardware profiles still need calibration on both target machines.
 
           [Benchmark instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/BROWSER_STREAMS.md#run-the-portable-benchmark)"
-
-  publish-verified:
-    if: github.repository == 'AlexStapleton/gridplayer' && github.ref == 'refs/heads/windows-browser-test' && github.event.head_commit.message == 'build-publish-080'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52152781440
-          artifact-ids: 17993725878
-          skip-decompress: true
-          path: package
-      - name: Publish verified Windows portable package
-        env:
-          RELEASE_TAG: v0.8.0-windows
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version="${RELEASE_TAG#v}"
-          version="${version%-windows}"
-          zip="GridPlayer-$version-win64-browser-portable.zip"
-          ls -lh package/
-          mv package/* "$zip"
-          echo "df43ea7600cdf4e873ee57936fca76144b90eee46da11e7c447c9161aeec997d  $zip" | sha256sum --check
-          unzip -tq "$zip"
-          sha256sum "$zip" > "$zip.sha256"
-          trap 'echo "::error::Release failed at line $LINENO"' ERR
-          gh release create "$RELEASE_TAG" "$zip" "$zip.sha256" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
-            --title "GridPlayer $version for Windows x64" \
-            --notes "Portable build of the AlexStapleton fork for Windows 11 x64.
-
-          Download **$zip**, extract the entire folder and run **GridPlayer.exe**. Keep portable_data in place. No separate Python or uv installation is needed. Optional browser discovery uses Microsoft Edge.
-
-          Choose **Settings → Advanced → Performance** for quality profiles. Custom preserves existing settings. Automatic selects a starting profile for UHD 620 or RTX 5070 Ti. Open **Performance** from the player menu for live diagnostics and JSON export. Start with an empty grid to benchmark a local clip.
-
-          Includes optional Playwright discovery for authorized sources, feed selection and YouTube seek recovery. Hardware profiles still need calibration on both target machines.
-
-          [Benchmark instructions](https://github.com/$GITHUB_REPOSITORY/blob/$RELEASE_TAG/docs/plans/BROWSER_STREAMS.md#run-the-portable-benchmark)"
