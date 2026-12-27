@@ -34,7 +34,13 @@ env:
 # Not after the tests: they run on every push (test.yml), and are waited for
 # before this is started by hand
 jobs:
+  # The dispatch entry point is already available on the default branch.
+  windows_browser:
+    if: ${{ inputs.dry_run && github.ref == 'refs/heads/windows-browser-test' }}
+    uses: ./.github/workflows/windows-browser.yml
+
   build:
+    if: ${{ !inputs.dry_run || github.ref != 'refs/heads/windows-browser-test' }}
     uses: ./.github/workflows/build.yml
     with:
       dev: true

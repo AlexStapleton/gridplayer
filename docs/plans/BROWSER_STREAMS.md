@@ -115,3 +115,13 @@ The standard unit suite uses `uv run --locked --extra browser pytest -q`. The op
 The default suite with the browser extra finished in 20 minutes 27 seconds with 11,390 passes, 62 skips, 150 deselected real-app scenarios and no failures. Nine Python multiprocessing fork deprecation warnings came from the process crash tests. A focused run after the last adjustments passed 125 tests, including the additional feed selection and pressure checks. The separate browser-free run passed 80 tests. The select real-app runs are described above.
 
 Ruff lint and formatting, Markdown lint, lock consistency and Git whitespace checks passed. The Python wheel built and its metadata limits Playwright to the browser extra. Both Windows recipes passed dry runs and the build scripts passed syntax checks. The Windows package, Edge launch from the packaged app and GPU performance remain unverified on this Linux host.
+
+## Download the Windows test ZIP
+
+On the fork, open **Actions → prerelease_github → Run workflow**. Choose
+`windows-browser-test` and check **Only build** (`dry_run`). This combination
+runs only the Windows browser build. Leave the release controls alone.
+Open the successful run and download the artifact ending in
+`win64-browser-portable.zip`. Extract the entire folder and launch
+`GridPlayer.exe`. Leave the `portable_data` directory in place. Windows 11's
+installed Edge handles discovery. The artifact expires after 14 days.
