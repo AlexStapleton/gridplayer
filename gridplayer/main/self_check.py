@@ -37,6 +37,8 @@ def run_self_check(files: list[str]) -> int:
     ]
 
     if os.getenv("GP_CHECK_BROWSER") == "1":
+        if sys.platform == "win32" and getattr(sys, "frozen", False):
+            checks.append(Check("yt-dlp Node runtime", _check_bundled_node))
         checks.append(Check("Playwright", _check_browser))
 
     for file in files:
@@ -276,6 +278,20 @@ def _decoded(frames: int, has_audio: bool) -> CheckResult:
         return _passed("picture and sound decoded")
 
     return _failed(f"{frames} frames, {'' if has_audio else 'no '}sound decoded")
+
+
+def _check_bundled_node() -> CheckResult:
+    from yt_dlp.globals import supported_js_runtimes
+
+    from gridplayer.utils.js_runtime import ytdl_js_runtimes
+
+    path = ytdl_js_runtimes()["node"].get("path")
+    if not path:
+        return _failed("No packaged Node runtime found")
+    info = supported_js_runtimes.value["node"](path=path).info
+    if info is None or not info.supported:
+        return _failed("yt-dlp could not use the packaged Node runtime")
+    return _passed("Node accepted by yt-dlp")
 
 
 def _check_browser() -> CheckResult:

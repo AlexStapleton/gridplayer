@@ -304,3 +304,17 @@ class TestTheInstallersOwnFolders:
         searched = _posix(js_runtime.js_runtime_dirs())
 
         assert not [d for d in searched if ".nvm" in d]
+
+
+def test_windows_portable_finds_bundled_node_after_user_locations(
+    monkeypatch, tmp_path, data_dir, no_setting
+):
+    monkeypatch.setattr(env, "IS_WINDOWS", True)
+    monkeypatch.setattr(env, "IS_PYINSTALLER", True)
+    monkeypatch.setattr(env, "PYINSTALLER_LIB_ROOT", tmp_path)
+    node = tmp_path / "playwright" / "driver" / "node.exe"
+    node.parent.mkdir(parents=True)
+    node.touch()
+    assert ytdl_js_runtimes()["node"] == {"path": str(node)}
+    (data_dir / "node.exe").touch()
+    assert ytdl_js_runtimes()["node"] == {"path": str(data_dir / "node.exe")}

@@ -126,6 +126,11 @@ def js_runtime_dirs(configured: str | None = None) -> list[Path]:
     # more about what they meant than one an installer script made
     dirs += [Path.home() / subdir for subdir in HOME_INSTALL_DIRS]
 
+    # The portable browser build already includes a Node executable.
+    # Explicit settings and user-installed engines in known folders win.
+    if env.IS_WINDOWS and env.IS_PYINSTALLER:
+        dirs.append(env.PYINSTALLER_LIB_ROOT / "playwright" / "driver")
+
     return [directory for directory in dirs if directory is not None]
 
 
