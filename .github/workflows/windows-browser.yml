@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   portable:
-    if: github.event.head_commit.message != 'build: publish verified 0.8.0 archive'
+    if: github.event.head_commit.message != 'build-publish-080'
     runs-on: windows-latest
     outputs:
       package: ${{ steps.package.outputs.name }}
@@ -119,7 +119,7 @@ jobs:
           [Benchmark instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/BROWSER_STREAMS.md#run-the-portable-benchmark)"
 
   publish-verified:
-    if: github.repository == 'AlexStapleton/gridplayer' && github.ref == 'refs/heads/windows-browser-test' && github.event.head_commit.message == 'build: publish verified 0.8.0 archive'
+    if: github.repository == 'AlexStapleton/gridplayer' && github.ref == 'refs/heads/windows-browser-test' && github.event.head_commit.message == 'build-publish-080'
     runs-on: ubuntu-latest
     permissions:
       contents: write
