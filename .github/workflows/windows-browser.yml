@@ -1,0 +1,59 @@
+name: Windows portable with browser discovery
+
+on:
+  push:
+    branches: [windows-browser-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - uses: extractions/setup-just@v4
+      - name: Prepare Windows packaging tools
+        run: |
+          choco install wget zip -y --no-progress
+          command -v wget
+          command -v zip
+          command -v 7z
+          test -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+      - name: Build x64 browser package
+        run: just build-win-browser
+      - name: Verify packaged browser driver and play a clip with VLC and MPV
+        run: |
+          7z x -bd -o"$RUNNER_TEMP/portable" dist/*-win64-browser-portable.zip > /dev/null
+          app="$RUNNER_TEMP/portable/GridPlayer"
+          test -d "$app/portable_data"
+          driver="$app/_internal/playwright/driver"
+          "$driver/node.exe" "$driver/package/cli.js" --version
+          "$app/GridPlayer.exe" --self-check "$PWD/tests/data/self_check.mp4" \
+            > "$RUNNER_TEMP/self-check.txt" || failed=1
+          cat "$RUNNER_TEMP/self-check.txt"
+          cat "$app/portable_data/self-check.txt" 2> /dev/null || true
+          [ -z "$failed" ]
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*-win64-browser-portable.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

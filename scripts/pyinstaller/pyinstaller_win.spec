@@ -55,6 +55,9 @@ excludes = [
     if name.startswith("Qt") and name.split(".")[0] not in PYQT_USED
 ] + ["PyQt6.uic", "PyQt6.lupdate", "altgraph"]
 
+if os.getenv("GP_BUILD_BROWSER") != "1":
+    excludes.append("playwright")
+
 del_bins = [
     r"PyQt6\Qt6\bin\d3dcompiler_47",
     r"PyQt6\Qt6\bin\opengl32sw",

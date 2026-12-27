@@ -41,13 +41,20 @@ mkdir -p "$BUILD_DIR"
 
 # the one the venv is made with, before it's kept for good, and the venv's
 assert_python_arch python3
-init_venv "$BUILD_DIR/venv-pyinstaller-$APP_TARGET_ARCH"
+flavor=""
+requirements="$BUILD_DIR/requirements.txt"
+if [[ ${GP_BUILD_BROWSER:-0} == 1 ]]; then
+    flavor="-browser"
+    requirements="$BUILD_DIR/requirements-browser.txt"
+    uv export --locked --extra browser --no-dev --no-emit-project -o "$requirements" >/dev/null
+fi
+init_venv "$BUILD_DIR/venv-pyinstaller-$APP_TARGET_ARCH$flavor"
 assert_python_arch python
 
 # Reduce size by installing src version of pydantic
 export PIP_NO_BINARY="pydantic"
 
-pip install -r "$BUILD_DIR/requirements.txt"
+pip install -r "$requirements"
 pip install pyinstaller=="$PYINSTALLER_VERSION"
 
 # Copy icons to build dir
@@ -60,6 +67,12 @@ copy_with_app_vars "$SCRIPT_DIR/version_info.py" "$BUILD_DIR"
 copy_with_app_vars "$SCRIPT_DIR/pyinstaller_win.spec" "$BUILD_DIR/$APP_NAME.spec"
 
 pyinstaller --clean --noconfirm "$BUILD_DIR/$APP_NAME.spec"
+
+if [[ -n $flavor ]]; then
+    # Playwright's PyInstaller hook ships Node and the driver, without a browser.
+    driver="$DIST_DIR/$APP_NAME/_internal/playwright/driver"
+    test -f "$driver/node.exe" && test -f "$driver/package/cli.js" || die "Playwright driver missing"
+fi
 
 # Post-build
 # =============

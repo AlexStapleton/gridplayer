@@ -42,6 +42,11 @@ build-win-pyinstaller: build-requirements
 build-win-package: build-win-pyinstaller
     ./scripts/windows/build_packages.sh
 
+# Optional x64 package. Uses the installed Edge browser.
+build-win-browser:
+    GP_BUILD_BROWSER=1 BUILD_WIN_ARCH=x64 ./scripts/pyinstaller/build_win.sh
+    GP_BUILD_BROWSER=1 BUILD_WIN_ARCH=x64 ./scripts/windows/build_packages.sh
+
 # on Windows on Arm, with an arm64 Python
 build-win-pyinstaller-arm64: build-requirements
     BUILD_WIN_ARCH=arm64 ./scripts/pyinstaller/build_win.sh

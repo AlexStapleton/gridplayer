@@ -18,8 +18,12 @@ echo "Building installer"
 cp "$SCRIPT_DIR/installer.iss" "$BUILD_DIR/installer.iss"
 
 # win64 or winarm64, as BUILD_WIN_ARCH says, the one the package was built for
-INSTALLER_SUFFIX="$APP_TARGET_ARCH_SUFFIX-install"
-PORTABLE_SUFFIX="$APP_TARGET_ARCH_SUFFIX-portable"
+suffix="$APP_TARGET_ARCH_SUFFIX"
+if [[ ${GP_BUILD_BROWSER:-0} == 1 ]]; then
+    suffix="$suffix-browser"
+fi
+INSTALLER_SUFFIX="$suffix-install"
+PORTABLE_SUFFIX="$suffix-portable"
 
 # Inno Setup's name for it: the arm64 installer won't start on x64 Windows,
 # nor the x64 one on arm64, where the arm64 package is the one to have
