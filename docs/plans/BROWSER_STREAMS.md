@@ -4,9 +4,34 @@ The fork keeps GridPlayer's existing URL resolution, streaming proxy and playbac
 
 ## Current status
 
-**[Build 2 for Windows x64](https://github.com/AlexStapleton/gridplayer/actions/runs/52070168398/artifacts/17960996241) passed Windows packaging and local playback checks.** Both software players stopped on simulated GIF segments, then played real video carrying the same image label. The reported page still needs a Windows retest. Discovery alone cannot establish that it serves a playable feed.
+**[Download the Phase 2 Windows x64 ZIP](https://github.com/AlexStapleton/gridplayer/actions/runs/52074633989/artifacts/17962226722)**. This package includes the YouTube seek fix. The Windows build passed the packaged Edge discovery, JavaScript runtime and MPV and VLC playback checks. The original streams still need a Windows 11 retest.
 
-### Test Build 2 on Windows 11
+### Phase 2 playback comparison
+
+Open **Browser Feed** to see available resolutions and audio tracks when the page exposes them. **Possible preview** is an estimate based on the path or a short, finished clip. Auto respects the preferred format, favors live feeds and tries up to three distinct candidates before the first picture. A manual choice stays fixed even if playback fails.
+
+In the [feed selection test](../../tests/real_app/browser_alternates.py), MPV and VLC showed 180p and 360p plus English and Spanish audio before selection. Both rejected a feed containing GIF data. Auto opened the next playable feed. Manually choosing the bad feed produced an error.
+
+The [HLS comparison](../../tests/real_app/browser_segments.py) used the same local live stream with a 150 ms segment delay and deliberately mislabeled MPEG-TS. The Streamlink reader reports a generic type. Each player detected one audio track and recorded zero buffering events during the five seconds after playback started.
+
+| Linux software player | HLS path | Reported type | Detected format | Time to first picture |
+| --- | --- | --- | --- | --- |
+| MPV | Playlist proxy | image/gif | MPEG-TS | 3.914 s |
+| MPV | Streamlink | video/unknown | MPEG-TS | 3.992 s |
+| VLC | Playlist proxy | image/gif | MPEG-TS | 4.150 s |
+| VLC | Streamlink | video/unknown | MPEG-TS | 3.695 s |
+
+These short runs checked startup and track detection. Audible output, sustained playback and Windows GPU performance require separate checks.
+
+### YouTube seek retest
+
+1. Extract the latest portable ZIP into a separate folder and leave the JavaScript runtime setting on Auto. YouTube uses yt-dlp by default. No Playwright host rule is needed.
+2. Start the two videos together. Scrub one forward twice and then backward. Check the audio track and confirm that both tiles continue moving.
+3. If playback stalls, copy Playback Statistics for the affected tile, note the seek target and elapsed wait, and record which player was active. Reproduce with Settings → Logging set to Debug if possible. Redact signed URLs, identifiers, cookies and headers before sharing logs.
+
+The Windows report contained three missing-runtime warnings followed by a media-server 403. The log did not identify the failed range or tile. A controlled [two-tile MPV test](../../tests/real_app/seek_renewal.py) used local media with separate audio and video. A 403 during a seek triggered one renewal. Playback advanced beyond 200, 250 and 40 seconds, and the second video continued. A separate native test checked audio synchronization. These tests do not establish the cause of every YouTube refusal.
+
+### Test on Windows 11
 
 1. Extract the new portable ZIP into a fresh folder. Open GridPlayer.exe with Edge installed. The portable app needs no uv or Python installation.
 2. Open an authorized page. Right-click the tile and choose **Retry With → Playwright** for a single attempt. To save a rule, use **Always try Playwright first for** and check the host shown. Remove that rule under Settings → Link Resolution when done.
@@ -22,7 +47,7 @@ The [roadmap](../ROADMAP.md#browser-streams-and-windows-performance) tracks the 
 | Phase | Available now | Remaining work |
 | --- | --- | --- |
 | Phase 1 · Browser discovery | Opt-in Playwright, isolated sessions and handoff to the existing resolvers and players | Confirm each authorized source with a real feed |
-| Phase 2 · Selection and diagnostics | Browser Feed, Retry With, format preference, loading status and sanitized Playback Statistics reports | Rank compatible feeds and distinguish previews in Build 3 |
+| Phase 2 · Selection and diagnostics | Browser Feed ranking, preview hints, track details, Auto fallback, Retry With and sanitized reports | Complete. See the [playback comparison](#phase-2-playback-comparison). |
 | Phase 3 · Hardware tuning | Auto tile sizing, per-machine quality ceilings and a [grid benchmark](#windows-11-validation) | Measure UHD 620 and RTX 5070 Ti decoding, dropped frames and resource use at 1, 4, 9 and 16 tiles for Build 4 |
 | Phase 4 · Live recovery and resource management | Shared renewal, cancellation, optional quality reduction and incompatible segment detection | Test discontinuities, synchronization and longer sessions in Builds 3 and 5 |
 | Phase 5 · Windows distribution | Portable x64 workflow with packaged Edge discovery, VLC and MPV checks | Retest on Windows 11 and validate the installer in Build 5 |
@@ -35,11 +60,13 @@ Use this file as the shared tracker. After each change or test, update **Current
 | --- | --- | --- | --- |
 | 2026-12-27 | Build 1 · Windows package | [Run 52052369997](https://github.com/AlexStapleton/gridplayer/actions/runs/52052369997) passed the driver and native playback checks. Keep `c0865e4e` as the baseline. | Check browser discovery on the T490. |
 | 2026-12-27 | Build 1 · T490 test | The corrected rule enabled discovery. Live playback stalled on one path and showed GIF static on the other. Keep decoder settings unchanged during diagnosis. | Compare the two HLS paths with controlled media. |
-| 2026-12-27 | Build 2 · Planning | Six tasks defined, none started. The source of the unexpected image data remains open. | Start with the first item in [the Build 2 checklist](#build-2--next-work-in-order) when implementation is approved. |
+| 2026-12-27 | Build 2 · Planning | Six tasks defined, none started. The source of the unexpected image data remains open. | Start with the first item in [the Build 2 checklist](#build-2--completed-work) when implementation is approved. |
 | 2026-12-27 | Build 2 · Local playback | [Controlled scenario](../../tests/real_app/browser_segments.py) passed on Linux with VLC and MPV software decoding. Both live transports rejected GIF and played delayed MPEG-TS labeled image/gif. Silent fMP4 VOD played through the playlist proxy. | Verify the Windows ZIP and repeat on the T490. |
 | 2026-12-27 | Build 2 · Regression checks | 1,961 focused tests passed on Linux. Only macOS Keychain was skipped. Another 201 passed in a separate environment without Playwright. Both players switched between HLS and DASH, reloaded the selected feed and played direct MP4. | Retain optional browser support. |
 | 2026-12-27 | Build 2 · Recovery | The initial build delayed VLC recovery to 54.4 seconds after manifest expiry. [8f60fd88](https://github.com/AlexStapleton/gridplayer/commit/8f60fd886cf773b7c871594940b9ad585c9d87a7) restored the live end-of-stream signal for an empty reader. Streamlink recovery passed at 25.4 seconds on VLC and 18.6 on MPV. The playlist proxy recovered in 11.5 and 8.1 seconds respectively. | Use the package containing the fix. |
 | 2026-12-27 | Build 2 · Windows ZIP | [Run 52070168398, attempt 2](https://github.com/AlexStapleton/gridplayer/actions/runs/52070168398/attempts/2) passed the driver, native playback and packaged Edge discovery checks for `8f60fd88`. The first attempt could not acquire a runner. | Test the ZIP on both Windows 11 machines. |
+| 2026-12-27 | Build 2 · YouTube seek fix | [5bb817ef](https://github.com/AlexStapleton/gridplayer/commit/5bb817ef) resumes interrupted range requests with updated headers. [c02be587](https://github.com/AlexStapleton/gridplayer/commit/c02be587) lets yt-dlp find the bundled Node runtime. 692 focused tests passed. | Retest the two original videos on Windows. |
+| 2026-12-27 | Phase 2 complete | 1,919 regression tests passed with one macOS-only skip. MPV and VLC passed the feed selection and HLS checks. [Windows run 52074633989](https://github.com/AlexStapleton/gridplayer/actions/runs/52074633989) packaged `cf2067e1` with the seek fix. | Retest both videos and measure hardware decoding on Windows 11. |
 
 ## Build 1 — implemented and tested
 
@@ -62,7 +89,7 @@ Use this file as the shared tracker. After each change or test, update **Current
 
 **Open questions** include whether the browser plays the same page with sound, whether the proxy changes any relevant bytes or metadata, and whether this source requires browser-specific processing. The logs do not implicate the UHD 620. Keep the current decoder settings during diagnosis. Do not assume that changing a MIME type or file extension will fix playback.
 
-## Build 2 — next work in order
+## Build 2 — completed work
 
 - [x] **Reproduce both paths.** Use generated local HLS fixtures with valid MPEG-TS and fragmented MP4, mislabeled standard video, GIF data, HTML, corrupt segments and delayed responses. Compare the upstream response, the proxy output and the decoder selected by MPV or VLC. Record content type, size, format and timing without retaining private URLs or payloads.
 - [x] **Validate media in the existing proxy.** Inspect a bounded sample without consuming bytes needed by the player or duplicating downloads. Distinguish playlists, initialization segments, video, audio and unexpected images. Only correct metadata when the underlying format is verified. Preserve normal GIF viewing, audio-only playback and valid streams without audio.
@@ -92,7 +119,7 @@ Provisional timing experiments use 10 seconds for browser launch, 15 for discove
 
 | Milestone | Planned work | Completion check |
 | --- | --- | --- |
-| Build 3 — stream selection and live reliability | Rank compatible candidates, distinguish previews and variants, expand the feed picker, compare Streamlink, playlist proxy and native HLS where supported. Handle expiry, discontinuities and audio synchronization. | Automatic selection can recover to a compatible candidate. Explicit selections never silently change. Verify recovery with other tiles playing. |
+| Build 3 — live reliability | Compare native HLS where supported. Test expiry, discontinuities and audio synchronization during longer sessions. | Verify recovery with other tiles playing and preserve explicit selections. |
 | Build 4 — hardware profiles | Benchmark both Windows 11 machines. Tune Auto ceilings, pressure thresholds and browser concurrency from measurements. Keep one browser by default until data supports changing it. | Record actual hardware decoding, CPU, GPU Video Decode, memory, frame loss, stalls and startup time at 1, 4, 9 and 16 tiles. |
 | Build 5 — stability and distribution | Run longer lifecycle and recovery tests, refine the settings and diagnostics UI, and verify portable and installer packages with and without Playwright. | Document measured limits, regressions, remaining compatibility gaps and a repeatable Windows release checklist. |
 
@@ -204,7 +231,7 @@ Ruff lint and formatting, Markdown lint, lock consistency and Git whitespace che
 
 ## Download the Windows test ZIP
 
-[Download Build 2](https://github.com/AlexStapleton/gridplayer/actions/runs/52070168398/artifacts/17960996241) while signed in to GitHub. The ZIP is `GridPlayer-52070168398-2-8f60fd88-win64-browser-portable.zip`. GitHub lists expiry on 2027-01-10. Extract the entire ZIP and start `GridPlayer.exe`. Keep `portable_data` in place.
+[Download Phase 2](https://github.com/AlexStapleton/gridplayer/actions/runs/52074633989/artifacts/17962226722) while signed in to GitHub. The ZIP is `GridPlayer-52074633989-1-cf2067e1-win64-browser-portable.zip`. GitHub lists expiry on 2027-01-10. Extract the entire ZIP and start `GridPlayer.exe`. Keep `portable_data` in place.
 
 ### Rebuild an expired ZIP
 

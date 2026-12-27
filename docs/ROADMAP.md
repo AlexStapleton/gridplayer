@@ -9,15 +9,15 @@ The [implementation tracker](plans/BROWSER_STREAMS.md#phase-progress) records wh
 - [x] Add opt-in Playwright discovery for authorized pages and keep the existing resolver order for other links.
 - [x] Limit concurrent browsers, isolate each lookup and close the browser before native playback.
 - [x] Hand HLS, DASH and direct media to the existing resolvers, proxy, MPV and VLC.
-- [ ] [Repeat the T490 test](plans/BROWSER_STREAMS.md#test-build-2-on-windows-11) on a known playable page. Confirm whether the browser and GridPlayer both produce moving video and sound. Record the first failure if they differ.
+- [ ] [Repeat the T490 test](plans/BROWSER_STREAMS.md#test-on-windows-11) on a known playable page. Confirm whether the browser and GridPlayer both produce moving video and sound. Record the first failure if they differ.
 
 ### Phase 2 — Selection and diagnostics
 
 - [x] Add Browser Feed, preferred format, one-time resolver retries and an explicit saved host rule.
 - [x] Show resolver attempts, segment format, retry reason and available decoder counters. Export a sanitized report from failed and playing tiles.
-- [ ] Compare candidate feeds, distinguish previews from live video and show available resolutions and audio tracks before selection.
-- [ ] In Auto, move to a compatible feed when the first candidate fails. Preserve explicit selections and report when a chosen feed disappears.
-- [ ] Compare both HLS paths on the same authorized source. Record response type, detected format, first-frame time, audio and any stalls.
+- [x] Compare candidate feeds, flag possible previews and show available resolutions and audio tracks before selection.
+- [x] In Auto, move to a compatible feed when the first candidate fails. Preserve explicit selections and report when a chosen feed disappears.
+- [x] [Compare both HLS paths](plans/BROWSER_STREAMS.md#phase-2-playback-comparison) on the same authorized source. Record response type, detected format, first-frame time, audio and any stalls.
 
 ### Phase 3 — Hardware tuning
 
@@ -31,6 +31,8 @@ The [implementation tracker](plans/BROWSER_STREAMS.md#phase-progress) records wh
 
 - [x] Renew expired URLs and headers, share concurrent lookups and cancel discovery when a tile closes.
 - [x] Reject recognized incompatible HLS responses and retain recovery for transient failures. Verify other tiles continue playing.
+- [x] Resume a refused file range after a single URL renewal. Check the offset, total length and available file validator before continuing.
+- [ ] [Repeat the two-video YouTube seek test on Windows](plans/BROWSER_STREAMS.md#youtube-seek-retest). Check whether playback resumes after a forward or backward seek while the other tile advances.
 - [x] Offer optional quality reduction and recovery under sustained playback pressure.
 - [ ] Test discontinuities, audio synchronization, changes in media format after startup and repeated expiry. Compare native HLS where supported.
 - [ ] Run at least 50 open, reload and close cycles per player. Check memory growth, remaining browser processes and the effect on neighboring tiles.
