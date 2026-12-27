@@ -1,7 +1,51 @@
 # Roadmap
 
-Ideas kept for later. Nothing here is planned yet or promised. Each one says where it came from. What's built but not
-yet tried on some hardware is in `NEEDS_TESTING.md`.
+## Browser streams and Windows performance
+
+The [implementation tracker](plans/BROWSER_STREAMS.md#phase-progress) records what shipped, test results and remaining work for this fork. Phase numbers identify areas of work. A Windows build can include changes from several phases.
+
+### Phase 1 — Browser discovery
+
+- [x] Add opt-in Playwright discovery for authorized pages and keep the existing resolver order for other links.
+- [x] Limit concurrent browsers, isolate each lookup and close the browser before native playback.
+- [x] Hand HLS, DASH and direct media to the existing resolvers, proxy, MPV and VLC.
+- [ ] [Repeat the T490 test](plans/BROWSER_STREAMS.md#test-build-2-on-windows-11) on a known playable page. Confirm whether the browser and GridPlayer both produce moving video and sound. Record the first failure if they differ.
+
+### Phase 2 — Selection and diagnostics
+
+- [x] Add Browser Feed, preferred format, one-time resolver retries and an explicit saved host rule.
+- [x] Show resolver attempts, segment format, retry reason and available decoder counters. Export a sanitized report from failed and playing tiles.
+- [ ] Compare candidate feeds, distinguish previews from live video and show available resolutions and audio tracks before selection.
+- [ ] In Auto, move to a compatible feed when the first candidate fails. Preserve explicit selections and report when a chosen feed disappears.
+- [ ] Compare both HLS paths on the same authorized source. Record response type, detected format, first-frame time, audio and any stalls.
+
+### Phase 3 — Hardware tuning
+
+- [x] Size Auto quality to the tile and add per-machine height limits and a [reproducible grid benchmark](plans/BROWSER_STREAMS.md#windows-11-validation).
+- [ ] On the Windows 11 T490 with UHD 620, compare 720p and 480p ceilings using MPV and VLC hardware decoding.
+- [ ] On the Windows 11 Ryzen 9950X3D with RTX 5070 Ti, compare unrestricted Auto with a 1080p ceiling.
+- [ ] At 1, 4, 9 and 16 tiles, record active decoder, CPU, GPU Video Decode, memory, dropped frames, stalls and startup time.
+- [ ] Use those measurements to choose machine profiles, quality thresholds and browser concurrency. Keep manual quality choices intact.
+
+### Phase 4 — Live recovery and resource management
+
+- [x] Renew expired URLs and headers, share concurrent lookups and cancel discovery when a tile closes.
+- [x] Reject recognized incompatible HLS responses and retain recovery for transient failures. Verify other tiles continue playing.
+- [x] Offer optional quality reduction and recovery under sustained playback pressure.
+- [ ] Test discontinuities, audio synchronization, changes in media format after startup and repeated expiry. Compare native HLS where supported.
+- [ ] Run at least 50 open, reload and close cycles per player. Check memory growth, remaining browser processes and the effect on neighboring tiles.
+- [ ] Run extended live grids on both Windows machines before adjusting timeout or retry defaults.
+
+### Phase 5 — Windows distribution
+
+- [x] Automate a uniquely named portable x64 ZIP. Check the packaged Playwright driver, local JavaScript discovery with Edge and native playback with both players.
+- [ ] [Test the portable ZIP](plans/BROWSER_STREAMS.md#download-the-windows-test-zip) on both machines without development tools. Verify saved rules survive restart.
+- [ ] Validate the installer and portable package with and without browser support. Check the user-facing error when Edge is unavailable.
+- [ ] Record tested limits, known source compatibility gaps and repeatable release checks before considering a merge.
+
+## Upstream ideas
+
+The remaining sections collect ideas for later. Each one says where it came from. Hardware checks for upstream features are in `NEEDS_TESTING.md`.
 
 ## Playback stats for a cell
 

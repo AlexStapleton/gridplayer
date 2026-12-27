@@ -4,7 +4,7 @@ The fork keeps GridPlayer's existing URL resolution, streaming proxy and playbac
 
 ## Current status
 
-**Build 2 passed local playback checks. Windows packaging is pending.** Both software players stopped on simulated GIF segments, then played real video carrying the same image label. The reported page still needs a Windows retest. Discovery alone cannot establish that it serves a playable feed.
+**[Build 2 for Windows x64](https://github.com/AlexStapleton/gridplayer/actions/runs/52070168398/artifacts/17960996241) passed Windows packaging and local playback checks.** Both software players stopped on simulated GIF segments, then played real video carrying the same image label. The reported page still needs a Windows retest. Discovery alone cannot establish that it serves a playable feed.
 
 ### Test Build 2 on Windows 11
 
@@ -14,6 +14,18 @@ The fork keeps GridPlayer's existing URL resolution, streaming proxy and playbac
 4. Share the JSON report. It omits page addresses, raw errors, headers, cookies and environment variables. Full debug logs may include private information.
 
 Build numbers here describe project milestones. The first Windows package reports version `0.7.0`. The baseline is [commit c0865e4e](https://github.com/AlexStapleton/gridplayer/commit/c0865e4e4db936dd406b44d6cfa5d6f37591e525) on `windows-browser-test`. The changes have not been merged into `master`.
+
+## Phase progress
+
+The [roadmap](../ROADMAP.md#browser-streams-and-windows-performance) tracks the detailed checklist for each area. The [original phase table](https://github.com/AlexStapleton/gridplayer/blob/c0865e4e4db936dd406b44d6cfa5d6f37591e525/docs/plans/BROWSER_STREAMS.md#progress) used five phases. Build numbers track packages and can span several phases.
+
+| Phase | Available now | Remaining work |
+| --- | --- | --- |
+| Phase 1 · Browser discovery | Opt-in Playwright, isolated sessions and handoff to the existing resolvers and players | Confirm each authorized source with a real feed |
+| Phase 2 · Selection and diagnostics | Browser Feed, Retry With, format preference, loading status and sanitized Playback Statistics reports | Rank compatible feeds and distinguish previews in Build 3 |
+| Phase 3 · Hardware tuning | Auto tile sizing, per-machine quality ceilings and a [grid benchmark](#windows-11-validation) | Measure UHD 620 and RTX 5070 Ti decoding, dropped frames and resource use at 1, 4, 9 and 16 tiles for Build 4 |
+| Phase 4 · Live recovery and resource management | Shared renewal, cancellation, optional quality reduction and incompatible segment detection | Test discontinuities, synchronization and longer sessions in Builds 3 and 5 |
+| Phase 5 · Windows distribution | Portable x64 workflow with packaged Edge discovery, VLC and MPV checks | Retest on Windows 11 and validate the installer in Build 5 |
 
 ## Progress log
 
@@ -25,6 +37,9 @@ Use this file as the shared tracker. After each change or test, update **Current
 | 2026-12-27 | Build 1 · T490 test | The corrected rule enabled discovery. Live playback stalled on one path and showed GIF static on the other. Keep decoder settings unchanged during diagnosis. | Compare the two HLS paths with controlled media. |
 | 2026-12-27 | Build 2 · Planning | Six tasks defined, none started. The source of the unexpected image data remains open. | Start with the first item in [the Build 2 checklist](#build-2--next-work-in-order) when implementation is approved. |
 | 2026-12-27 | Build 2 · Local playback | [Controlled scenario](../../tests/real_app/browser_segments.py) passed on Linux with VLC and MPV software decoding. Both live transports rejected GIF and played delayed MPEG-TS labeled image/gif. Silent fMP4 VOD played through the playlist proxy. | Verify the Windows ZIP and repeat on the T490. |
+| 2026-12-27 | Build 2 · Regression checks | 1,961 focused tests passed on Linux. Only macOS Keychain was skipped. Another 201 passed in a separate environment without Playwright. Both players switched between HLS and DASH, reloaded the selected feed and played direct MP4. | Retain optional browser support. |
+| 2026-12-27 | Build 2 · Recovery | The initial build delayed VLC recovery to 54.4 seconds after manifest expiry. [8f60fd88](https://github.com/AlexStapleton/gridplayer/commit/8f60fd886cf773b7c871594940b9ad585c9d87a7) restored the live end-of-stream signal for an empty reader. Streamlink recovery passed at 25.4 seconds on VLC and 18.6 on MPV. The playlist proxy recovered in 11.5 and 8.1 seconds respectively. | Use the package containing the fix. |
+| 2026-12-27 | Build 2 · Windows ZIP | [Run 52070168398, attempt 2](https://github.com/AlexStapleton/gridplayer/actions/runs/52070168398/attempts/2) passed the driver, native playback and packaged Edge discovery checks for `8f60fd88`. The first attempt could not acquire a runner. | Test the ZIP on both Windows 11 machines. |
 
 ## Build 1 — implemented and tested
 
@@ -54,7 +69,7 @@ Use this file as the shared tracker. After each change or test, update **Current
 - [x] **Explain failures and bound retries.** Show the failed stage and preserve the first meaningful cause through fallback. Stop retrying a confirmed incompatible candidate. For transient failures, retain cancellation and recovery. Test slow valid streams before changing defaults.
 - [x] **Extend Playback Statistics.** Make diagnostics accessible on failed tiles. Include resolver order, candidate count, transport, response type, detected format, decoder, tracks, buffer and retry reason. Add copy/save with redaction tests for signed URLs, headers, cookies, tokens and environment data.
 - [x] **Simplify resolver choice.** Add per-tile retry with Playwright, Streamlink, yt-dlp or Direct, plus an explicit option to remember a trusted host. Show which rule matched. Evaluate a Playwright priority choice and trusted-source fallback while keeping browser use opt-in.
-- [ ] **Verify the portable build.** Add a packaged discovery test against a local JavaScript page in addition to the existing driver and playback checks. Give each ZIP a distinct build identifier. Test with browser support disabled as well.
+- [x] **Verify the portable build.** Add a packaged discovery test against a local JavaScript page in addition to the existing driver and playback checks. Give each ZIP a distinct build identifier. Test with browser support disabled as well.
 
 ### Build 2 findings and limits
 
@@ -188,6 +203,10 @@ The default suite with the browser extra finished in 20 minutes 27 seconds with 
 Ruff lint and formatting, Markdown lint, lock consistency and Git whitespace checks passed. The Python wheel built and its metadata limits Playwright to the browser extra. Both Windows recipes passed dry runs and the build scripts passed syntax checks. The separate Windows CI and T490 results are recorded above. The Linux suite cannot measure either target GPU.
 
 ## Download the Windows test ZIP
+
+[Download Build 2](https://github.com/AlexStapleton/gridplayer/actions/runs/52070168398/artifacts/17960996241) while signed in to GitHub. The ZIP is `GridPlayer-52070168398-2-8f60fd88-win64-browser-portable.zip`. GitHub lists expiry on 2027-01-10. Extract the entire ZIP and start `GridPlayer.exe`. Keep `portable_data` in place.
+
+### Rebuild an expired ZIP
 
 On the fork, open **Actions → prerelease_github → Run workflow**. Choose
 `windows-browser-test` and check **Only build** (`dry_run`). This combination
