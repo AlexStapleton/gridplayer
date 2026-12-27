@@ -7,7 +7,6 @@ from collections.abc import Iterator
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from functools import partial
 from io import IOBase
 from itertools import chain
 from urllib.parse import urljoin, urlparse
@@ -86,6 +85,8 @@ class HTTPStreamProxy(HTTPStream):
 
         # see Stream.piece_size
         self._piece_size = piece_size
+        self.renew_piece_source = None
+        self.piece_error: StreamError | None = None
 
     @property
     def response(self) -> Response:
@@ -144,32 +145,55 @@ class HTTPStreamProxy(HTTPStream):
 
     def _read_pieces(self, start: int, whole: int) -> Iterator[bytes]:
         response, at = self._res, start
+        source = self
+        validator = response.headers.get("ETag")
 
         while True:
-            for data in response.iter_content(CHUNK_SIZE):
-                at += len(data)
-                yield data
-
-            response.close()
+            with response:
+                for data in response.iter_content(CHUNK_SIZE):
+                    at += len(data)
+                    yield data
 
             if at >= whole:
                 return
 
             # read on a thread of its own, which stops on an OSError only
             try:
-                response = self._fetch_piece(at)
+                source, response = source._next_piece(at)
             except StreamError as err:
+                self.piece_error = err
                 raise OSError(f"Next piece at {at}: {failure_txt(err)}") from err
 
-            if _piece_start(response) != at:
+            if (
+                _piece_start(response) != at
+                or _whole_size(response) != whole
+                or (validator and response.headers.get("ETag", validator) != validator)
+            ):
                 response.close()
                 raise OSError(f"Asked for a piece at {at}, given another")
+
+    def _next_piece(self, at):
+        try:
+            return self, self._fetch_piece(at)
+        except StreamError as error:
+            if self.renew_piece_source is None:
+                raise
+            renewed = self.renew_piece_source(error)
+            if renewed is None:
+                raise
+
+        # The new wrapper has no renewal callback. Only one renewal is
+        # allowed for this open response, even on a second refusal.
+        renewed.set_request_headers(self.args.get("headers") or {})
+        return renewed, renewed._fetch_piece(at)
 
     def _fetch_piece(self, start: int) -> Response:
         headers = {
             name: value
             for name, value in (self.args.get("headers") or {}).items()
-            if name.lower() != "range"
+            # The local player's connection ends independently of the
+            # upstream requests. Let the session reuse its connections.
+            if name.lower() not in {"range", "connection", "keep-alive"}
         }
         headers["Range"] = f"bytes={start}-{start + self._piece_size - 1}"
 
@@ -747,6 +771,18 @@ class StreamReader:
         if self._stream_fd:
             self._stream_fd.close()
 
+    def _read_chunk(self):
+        chunk = self._stream_fd.read(CHUNK_SIZE)
+        # A buffered read already waiting when the producer fails may
+        # wake up with EOF instead of receiving the producer's exception.
+        if (
+            not chunk
+            and isinstance(self.stream, HTTPStreamProxy)
+            and self.stream.piece_error
+        ):
+            raise self.stream.piece_error
+        return chunk
+
     def iter_chunks(self):
         # Read 8192 bytes before proceeding to check for errors.
         # This is to avoid opening the output unnecessarily.
@@ -754,7 +790,7 @@ class StreamReader:
         self._log.debug(f"Pre-buffering {CHUNK_SIZE} bytes")
 
         try:
-            self._prebuffer = self._stream_fd.read(CHUNK_SIZE)
+            self._prebuffer = self._read_chunk()
         except OSError as err:
             self._stream_fd.close()
             raise StreamError(f"Failed to read data from stream: {err}")
@@ -766,12 +802,14 @@ class StreamReader:
         try:
             yield from chain(
                 [self._prebuffer],
-                iter(partial(self._stream_fd.read, CHUNK_SIZE), b""),
+                iter(self._read_chunk, b""),
             )
         except OSError as err:
-            self._log.error(
-                f"Error when reading from stream: {failure_txt(err)}, exiting"
-            )
+            # Let the request handler close a short response and record the
+            # cause for the tile, even if headers have already been sent.
+            raise StreamError(
+                f"Error when reading from stream: {failure_txt(err)}"
+            ) from err
 
 
 def _header(headers: dict[str, str] | None, name: str) -> str | None:

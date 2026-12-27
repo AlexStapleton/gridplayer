@@ -4,6 +4,7 @@ import time
 from bisect import bisect_right
 from collections.abc import Iterable
 from contextlib import contextmanager
+from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from itertools import accumulate, chain
@@ -16,7 +17,7 @@ from streamlink import StreamError
 
 from gridplayer.models.stream import Stream, StreamFragment, StreamOrigin, Streams
 from gridplayer.params.static import URLResolver
-from gridplayer.utils.list_errors import read_error_of
+from gridplayer.utils.list_errors import error_chain, read_error_of
 from gridplayer.utils.local_server import LocalHTTPServer
 from gridplayer.utils.network_errors import log_failure
 from gridplayer.utils.stream_proxy.fragments import fragment_stream
@@ -678,6 +679,18 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.BAD_REQUEST)
                 return
 
+            if (
+                stored
+                and stored.origin
+                and stored.piece_size
+                and stored.protocol == "http"
+                and "fragment" not in query
+                and isinstance(stream, HTTPStreamProxy)
+                and self._is_refresh_allowed
+            ):
+                stream.renew_piece_source = partial(
+                    self._renew_piece_source, stream_id, stored
+                )
             is_segment = (
                 stream_params.protocol == "hls"
                 or query.get("hls_segment") == "1"
@@ -703,6 +716,27 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
         self.server.note_failure(query, _proxy_failure(failure, stream_params.url))
 
         self._relay_failure(failure)
+
+    def _renew_piece_source(self, stream_id, stored, error):
+        cause = getattr(error, "err", None)
+        if (
+            not isinstance(cause, HTTPError)
+            or cause.response is None
+            or cause.response.status_code not in EXPIRED_STATUSES
+        ):
+            return None
+        self._is_refresh_allowed = False
+        fresh = self.server.refresh_stream(stream_id, stale=stored)
+        if (
+            fresh is None
+            or fresh.protocol != "http"
+            or not fresh.piece_size
+            or not fresh.session
+            or fresh.video_codec != stored.video_codec
+            or fresh.is_audio_only != stored.is_audio_only
+        ):
+            return None
+        return self.server.session_for(fresh.session).get_stream(fresh)
 
     def _wait_to_retry(
         self, failure: RelayFailure, stream_id: str, stored: Stream | None
@@ -822,12 +856,11 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
 
     def _failure_from_error(self, err: StreamError) -> RelayFailure:
         # only there for what was raised answering a request
-        cause = getattr(err, "err", None)
-
-        if isinstance(cause, HTTPError) and cause.response is not None:
-            self._log.debug(f"Stream answered with {cause.response.status_code}")
-
-            return RelayFailure(response=cause.response)
+        for item in error_chain(err):
+            cause = getattr(item, "err", item)
+            if isinstance(cause, HTTPError) and cause.response is not None:
+                self._log.debug(f"Stream answered with {cause.response.status_code}")
+                return RelayFailure(response=cause.response)
 
         log_failure(self._log, "Error when streaming", err)
 

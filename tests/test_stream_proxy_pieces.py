@@ -5,13 +5,21 @@ pieces of 10 MB at full speed. mpv asks for a file to its end, so the proxy
 asks the host a piece at a time and answers mpv as if it were one.
 """
 
+from dataclasses import replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 import requests
 
-from gridplayer.models.stream import HashableDict, Stream, StreamSessionOpts
+from gridplayer.models.stream import (
+    HashableDict,
+    Stream,
+    StreamOrigin,
+    Streams,
+    StreamSessionOpts,
+)
 from gridplayer.utils.stream_proxy.server import ProxyRequestHandler, StreamProxyServer
 
 BODY = bytes(range(256)) * 40
@@ -26,8 +34,12 @@ class HostHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         asked = self.headers.get("Range")
         self.server.asked.append(asked)
+        self.server.connections.append(self.headers.get("Connection"))
 
-        if len(self.server.asked) > self.server.refuses_after:
+        self.server.paths.append((self.path, self.headers.get("X-Generation")))
+        if len(self.server.asked) > self.server.refuses_after and (
+            self.path != "/fresh.mp4" or self.server.refuse_fresh
+        ):
             self._send(HTTPStatus.FORBIDDEN, b"")
             return
 
@@ -39,10 +51,11 @@ class HostHandler(BaseHTTPRequestHandler):
         start = int(start)
         end = min(int(end), len(BODY) - 1) if end else len(BODY) - 1
 
+        total = self.server.new_size if self.path == "/fresh.mp4" else len(BODY)
         self._send(
             HTTPStatus.PARTIAL_CONTENT,
             BODY[start : end + 1],
-            {"Content-Range": f"bytes {start}-{end}/{len(BODY)}"},
+            {"Content-Range": f"bytes {start}-{end}/{total}"},
         )
 
     def _send(self, status, body, headers=None):
@@ -65,8 +78,12 @@ class HostHandler(BaseHTTPRequestHandler):
 def host(serving):
     server = ThreadingHTTPServer(("127.0.0.1", 0), HostHandler)
     server.asked = []
+    server.connections = []
+    server.paths = []
     server.ignores_ranges = False
     server.refuses_after = len(BODY)
+    server.refuse_fresh = False
+    server.new_size = len(BODY)
 
     return serving(server)
 
@@ -144,8 +161,76 @@ def test_a_host_that_gives_no_pieces_is_relayed_as_it_answers(host, proxy):
 def test_a_piece_refused_part_way_cuts_the_answer_short(host, proxy):
     # the player sees it end early, and asks again from where it got to
     host.refuses_after = 2
+    url = _relayed(host, proxy)
 
     with pytest.raises(requests.exceptions.ChunkedEncodingError):
-        _get(_relayed(host, proxy), "bytes=0-")
+        _get(url, "bytes=0-")
+    assert proxy.failure_of(url).status == 403
 
     assert host.asked == ["bytes=0-999", "bytes=1000-1999", "bytes=2000-2999"]
+
+
+def _renewable(host, serving):
+    address, port = host.server_address
+    base = f"http://{address}:{port}"
+    old = Stream(
+        url=base + "/old.mp4",
+        protocol="http",
+        piece_size=PIECE,
+        origin=StreamOrigin(url="https://example.org/watch", quality="720p"),
+        session=StreamSessionOpts("test", HashableDict()),
+    )
+    calls = []
+
+    def resolve(url, headers):
+        calls.append(url)
+        fresh = replace(
+            old,
+            url=base + "/fresh.mp4",
+            session=StreamSessionOpts("test", HashableDict({"X-Generation": "new"})),
+        )
+        return SimpleNamespace(streams=Streams({"720p": fresh}))
+
+    proxy = serving(
+        StreamProxyServer(("127.0.0.1", 0), ProxyRequestHandler, resolve_source=resolve)
+    )
+    return proxy, proxy.add_stream(old), calls
+
+
+@pytest.mark.parametrize("refuses_after", [1, 3, 9])
+def test_seek_renews_once_and_resumes_exactly(host, serving, refuses_after):
+    host.refuses_after = refuses_after
+    proxy, url, calls = _renewable(host, serving)
+    response = _get(url, "bytes=123-")
+    assert response.status_code == 206
+    assert response.content == BODY[123:]
+    assert calls == ["https://example.org/watch"]
+    assert host.asked[refuses_after] == host.asked[refuses_after + 1]
+    assert host.paths[refuses_after + 1 :] == [("/fresh.mp4", "new")] * (
+        len(host.paths) - refuses_after - 1
+    )
+    assert proxy.failure_of(url) is None
+
+
+def test_piece_request_keeps_player_connection_policy_local(host, proxy):
+    response = requests.get(
+        _relayed(host, proxy),
+        headers={"Connection": "close", "Range": "bytes=100-"},
+        timeout=5,
+    )
+    assert response.content == BODY[100:]
+    assert "close" not in host.connections
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_no_loop_or_splice_after_failed_renewal(host, serving, refused):
+    host.refuses_after = 2
+    host.refuse_fresh = refused
+    host.new_size = len(BODY) + 1
+    proxy, url, calls = _renewable(host, serving)
+    with pytest.raises(requests.exceptions.ChunkedEncodingError):
+        _get(url, "bytes=123-")
+    assert len(calls) == 1
+    assert len(host.asked) == 4
+    if refused:
+        assert proxy.failure_of(url).status == 403
