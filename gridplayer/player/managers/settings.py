@@ -3,6 +3,7 @@ from PyQt6.QtCore import pyqtSignal
 
 from gridplayer.dialogs.messagebox import QCustomMessageBox
 from gridplayer.dialogs.settings import SettingsDialog
+from gridplayer.models import performance
 from gridplayer.models.overlay_rules import OVERLAY_SETTINGS
 from gridplayer.params import env
 from gridplayer.params.settings_bindings import GRID_STATE_ATTR
@@ -50,7 +51,14 @@ class SettingsManager(ManagerBase):
 
     @property
     def commands(self):
-        return {"settings": self.cmd_settings}
+        return {"settings": self.cmd_settings, "performance": self.cmd_performance}
+
+    def cmd_performance(self):
+        from gridplayer.dialogs.performance import PerformanceDialog
+
+        dialog = PerformanceDialog(self.parent(), self._ctx)
+        dialog.exec()
+        sip.delete(dialog)
 
     def cmd_settings(self):
         previous_settings = Settings().get_all()
@@ -105,12 +113,21 @@ class SettingsManager(ManagerBase):
             self.reload.emit()
 
     def _apply_settings(self, previous_settings):
+        if self._setting_changes(
+            previous_settings,
+            ("streaming/performance_profile", "player/mpv_picture_quality"),
+        ):
+            self.set_mpv_picture_quality.emit(
+                performance.picture_quality(
+                    Settings().get("streaming/performance_profile"),
+                    Settings().get("player/mpv_picture_quality"),
+                )
+            )
         checks = {
             "logging/log_level": self.set_log_level,
             "logging/log_level_vlc": self.set_log_level_vlc,
             "logging/log_level_mpv": self.set_log_level_mpv,
             "player/mpv_skip_frames": self.set_mpv_skip_frames,
-            "player/mpv_picture_quality": self.set_mpv_picture_quality,
             "player/inhibit_screensaver": self.set_screensaver,
             "player/media_keys_background": self.set_media_keys_background,
             "player/video_title_in_window": self.set_video_title_in_window,
@@ -140,7 +157,12 @@ class SettingsManager(ManagerBase):
 
         # one signal for the lot: the videos read what they need themselves
         if self._setting_changes(
-            previous_settings, ("streaming/auto_max_height", "streaming/auto_pressure")
+            previous_settings,
+            (
+                "streaming/performance_profile",
+                "streaming/auto_max_height",
+                "streaming/auto_pressure",
+            ),
         ):
             self.auto_height_changed.emit()
 

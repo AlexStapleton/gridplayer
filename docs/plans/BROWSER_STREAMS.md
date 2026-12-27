@@ -4,7 +4,7 @@ The fork keeps GridPlayer's existing URL resolution, streaming proxy and playbac
 
 ## Current status
 
-**[Download the Phase 2 Windows x64 ZIP](https://github.com/AlexStapleton/gridplayer/actions/runs/52074633989/artifacts/17962226722)**. This package includes the YouTube seek fix. The Windows build passed the packaged Edge discovery, JavaScript runtime and MPV and VLC playback checks. The original streams still need a Windows 11 retest.
+**[Download GridPlayer 0.8.0 for Windows x64](https://github.com/AlexStapleton/gridplayer/releases/download/v0.8.0-windows/GridPlayer-0.8.0-win64-browser-portable.zip)**. This portable fork includes Phase 3 [performance profiles](#performance-profiles), the [portable benchmark](#run-the-portable-benchmark) and the YouTube seek fix. Hardware calibration and the original stream retests remain open.
 
 ### Phase 2 playback comparison
 
@@ -48,7 +48,7 @@ The [roadmap](../ROADMAP.md#browser-streams-and-windows-performance) tracks the 
 | --- | --- | --- |
 | Phase 1 · Browser discovery | Opt-in Playwright, isolated sessions and handoff to the existing resolvers and players | Confirm each authorized source with a real feed |
 | Phase 2 · Selection and diagnostics | Browser Feed ranking, preview hints, track details, Auto fallback, Retry With and sanitized reports | Complete. See the [playback comparison](#phase-2-playback-comparison). |
-| Phase 3 · Hardware tuning | Auto tile sizing, per-machine quality ceilings and a [grid benchmark](#windows-11-validation) | Measure UHD 620 and RTX 5070 Ti decoding, dropped frames and resource use at 1, 4, 9 and 16 tiles for Build 4 |
+| Phase 3 · Hardware tuning | [Profiles](#performance-profiles), decoder and resource readings, report export and [two grid benchmarks](#windows-11-validation) | Measure UHD 620 and RTX 5070 Ti decoding, dropped frames and resource use at 1, 4, 9 and 16 tiles for Build 4 |
 | Phase 4 · Live recovery and resource management | Shared renewal, cancellation, optional quality reduction and incompatible segment detection | Test discontinuities, synchronization and longer sessions in Builds 3 and 5 |
 | Phase 5 · Windows distribution | Portable x64 workflow with packaged Edge discovery, VLC and MPV checks | Retest on Windows 11 and validate the installer in Build 5 |
 
@@ -67,6 +67,7 @@ Use this file as the shared tracker. After each change or test, update **Current
 | 2026-12-27 | Build 2 · Windows ZIP | [Run 52070168398, attempt 2](https://github.com/AlexStapleton/gridplayer/actions/runs/52070168398/attempts/2) passed the driver, native playback and packaged Edge discovery checks for `8f60fd88`. The first attempt could not acquire a runner. | Test the ZIP on both Windows 11 machines. |
 | 2026-12-27 | Build 2 · YouTube seek fix | [5bb817ef](https://github.com/AlexStapleton/gridplayer/commit/5bb817ef) resumes interrupted range requests with updated headers. [c02be587](https://github.com/AlexStapleton/gridplayer/commit/c02be587) lets yt-dlp find the bundled Node runtime. 692 focused tests passed. | Retest the two original videos on Windows. |
 | 2026-12-27 | Phase 2 complete | 1,919 regression tests passed with one macOS-only skip. MPV and VLC passed the feed selection and HLS checks. [Windows run 52074633989](https://github.com/AlexStapleton/gridplayer/actions/runs/52074633989) packaged `cf2067e1` with the seek fix. | Retest both videos and measure hardware decoding on Windows 11. |
+| 2026-12-27 | Phase 3 · Local verification | 1,098 focused tests passed. The [real-app scenario](../../tests/real_app/performance.py) ran all four stages with software MPV and VLC, exported reports and checked cleanup after completion and cancellation. A local Playwright HLS run with Efficiency selected 720p in a 1080-pixel tile and recorded zero browser processes during playback. | Collect native Windows 11 measurements before changing defaults. |
 
 ## Build 1 — implemented and tested
 
@@ -167,6 +168,33 @@ These are starting settings for testing. Neither machine has been benchmarked ye
 
 The synthetic HLS generator produces 25 fps H.264 at 360p, 480p, 720p and 1080p. MPV software and multiprocess VLC software both selected 720p for a 1080-pixel tile under a 720p ceiling on Linux. The same commands below exercise the Windows hardware paths.
 
+### Performance profiles
+
+Choose **Settings → Advanced → Performance**. The existing decoder, MPV CPU fallback, buffering settings and browser concurrency stay under their current controls. MPV already checks hardware availability, limits software decoder threads and scales according to the drawing area. This phase keeps those defaults pending measurements.
+
+| Profile | Behavior |
+| --- | --- |
+| Custom (default) | Fit Auto streams to the physical tile height. Preserve the existing maximum height and optional pressure backoff. |
+| Automatic | Select Balanced on an active UHD 620 display adapter, Maximum Quality on RTX 5070 Ti and Custom elsewhere. Adapter identification cannot confirm the active decoder. |
+| Efficiency | Cap Auto at 720p. Use Fast scaling if MPV picture quality is Auto. |
+| Balanced | Cap Auto at 1080p. |
+| Maximum Quality | Target 1.5 times the physical tile height, with no extra increase past 2160p. |
+
+The lowest active ceiling wins, subject to available renditions. A source with only one size cannot be scaled down at the server. Best and manual choices keep their existing behavior. On UHD 620, non-Custom profiles avoid an AV1 Auto selection when the ladder offers a known H.264, HEVC or VP9 option at the same or lower resolution within the ceiling. The existing resize delay applies. Single-entry live manifests take their target when opened.
+
+### Run the portable benchmark
+
+1. In the Phase 3 app, choose MPV Hardware under **Settings → Advanced → Video Decoder**. Keep the same window size, display scaling, power mode and local clip for each comparison.
+2. With a fresh empty grid and no saved playlist open, right-click and choose **Performance → Run performance benchmark**. Select a local video, ideally a representative 1080p H.264 clip at least 90 seconds long. No development tools are required.
+3. Keep the window visible. GridPlayer adds muted looping copies to reach 1, 4, 9 and 16 tiles. Each stage waits for every clock to advance and then samples for 15 seconds. Stop or close the dialog to remove temporary tiles. A stalled or failed stage can end the test early.
+4. Choose **Export performance report** before closing. Repeat with VLC Hardware, saving a separate JSON file. Reports omit paths, addresses, device identifiers and stream titles. Label files by machine and driver.
+
+The local clip measures decoding and rendering at a fixed source resolution. To test Auto ceilings, open the same multi-resolution streams at each setting and export a live snapshot from **Performance**, or use the scripted HLS test below. A smaller tile cannot change the encoded size of a local file.
+
+The dashboard reports CPU across all logical processors, summed process working sets (which may count shared memory twice), and Windows GPU engine use for the app and child processes. Network receive is system-wide. A dash indicates unavailable data. VLC may omit its active decoder. Check Task Manager's Video Decode graph independently. Each stage summarizes mean resource use and changes in drop and stall counters. Grid readiness includes the time to observe motion. The benchmark checks playback progress and does not measure exact presentation FPS.
+
+The Linux smoke tests used a generated 320 x 180 clip and shortened two-second sampling intervals. They verify the workflow. Frame drops were observed under load, so these results do not establish a smooth 16-tile hardware target.
+
 ### Run the grid on Windows
 
 Use a checkout with uv, FFmpeg including libx264, VLC and libmpv available. The [existing Windows build](../../scripts/pyinstaller/build_win.sh) extracts the x64 MPV DLL at the path below. Run the generator once per checkout. It refuses to overwrite an existing directory. The test opens a real window. Keep it visible, use the same power mode and display scaling across runs and check **GPU -> Video Decode** in Task Manager.
@@ -197,7 +225,7 @@ foreach ($driver in "mpv_hw","vlc_hw_sp") {
 
 Use `$caps = 0,1080` on the desktop. This 1080p fixture should give the same selection for either desktop cap. To compare above 1080p use an authorized higher-resolution HLS folder containing `master.m3u8` as `GP_GRID_MEDIA` and a taller window. Repeat a struggling case with `GP_GRID_PRESSURE=1` in a fresh output folder.
 
-Each `grid.json` separates startup time from one-second playback samples, with CPU use in units of one logical core (100% per core), player state, tile pixels, quality, drops, buffering, decoder and retry counts. Memory and handle counts are end-of-run samples. A missing metric is unknown. Check for counter resets across reloads. Confirm that hardware decode is active, motion continues, dropped frames stay low and the process tree shuts down. Use the [existing load bench](../../tests/real_app/bench/README.md) for exact frame presentation rates and real footage. Keep machine recommendations provisional until native measurements exist.
+Each `grid.json` separates startup time from one-second playback samples, with CPU use in units of one logical core (100% per core), player state, tile pixels, quality, drops, buffering, decoder and retry counts. Each sample also records process-tree memory and normalized CPU, available GPU engine readings and browser counts. The final usage record includes handle counts. Set `GP_GRID_PROFILE` to `automatic`, `efficiency`, `balanced`, `quality` or `custom` (default). A missing metric is unknown. Check for counter resets across reloads. Confirm that hardware decode is active, motion continues, dropped frames stay low and the process tree shuts down. Use the [existing load bench](../../tests/real_app/bench/README.md) for exact frame presentation rates and real footage. Keep machine recommendations provisional until native measurements exist.
 
 ### Package checks
 
@@ -231,9 +259,9 @@ Ruff lint and formatting, Markdown lint, lock consistency and Git whitespace che
 
 ## Download the Windows test ZIP
 
-[Download Phase 2](https://github.com/AlexStapleton/gridplayer/actions/runs/52074633989/artifacts/17962226722) while signed in to GitHub. The ZIP is `GridPlayer-52074633989-1-cf2067e1-win64-browser-portable.zip`. GitHub lists expiry on 2027-01-10. Extract the entire ZIP and start `GridPlayer.exe`. Keep `portable_data` in place.
+[Download the 0.8.0 portable ZIP](https://github.com/AlexStapleton/gridplayer/releases/download/v0.8.0-windows/GridPlayer-0.8.0-win64-browser-portable.zip) or [view the release and SHA-256 checksum](https://github.com/AlexStapleton/gridplayer/releases/tag/v0.8.0-windows). Extract the entire folder and start GridPlayer.exe. Keep portable_data in place.
 
-### Rebuild an expired ZIP
+### Build another test ZIP
 
 On the fork, open **Actions → prerelease_github → Run workflow**. Choose
 `windows-browser-test` and check **Only build** (`dry_run`). This combination

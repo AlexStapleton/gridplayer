@@ -739,6 +739,18 @@ def screenshot_formats() -> dict:
     }
 
 
+def performance_profiles() -> dict:
+    return {
+        "automatic": translate("SettingsDialog", "Automatic"),
+        "efficiency": translate(
+            "SettingsDialog", "Efficiency (720p, fast MPV scaling)"
+        ),
+        "balanced": translate("SettingsDialog", "Balanced (1080p)"),
+        "quality": translate("SettingsDialog", "Maximum Quality (1.5x tile height)"),
+        "custom": translate("SettingsDialog", "Custom"),
+    }
+
+
 def auto_max_heights() -> dict:
     return {
         0: translate("SettingsDialog", "No limit"),

@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "gridplayer"
-version = "0.7.0"
+version = "0.8.0"
 description = "Play videos side-by-side"
 authors = [{ name = "vzhd1701", email = "vzhd1701@gmail.com" }]
 requires-python = ">=3.11"
@@ -47,6 +47,7 @@ dependencies = [
     "winrt-Windows.Foundation (>=3.2.1,<4.0.0) ; sys_platform == 'win32' and python_version < '3.15'",
     "winrt-Windows.Media (>=3.2.1,<4.0.0) ; sys_platform == 'win32' and python_version < '3.15'",
     "winrt-Windows.Media.Playback (>=3.2.1,<4.0.0) ; sys_platform == 'win32' and python_version < '3.15'",
+    "psutil>=6,<8",
 ]
 
 [project.optional-dependencies]

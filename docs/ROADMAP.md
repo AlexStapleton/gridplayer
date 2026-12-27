@@ -22,10 +22,12 @@ The [implementation tracker](plans/BROWSER_STREAMS.md#phase-progress) records wh
 ### Phase 3 — Hardware tuning
 
 - [x] Size Auto quality to the tile and add per-machine height limits and a [reproducible grid benchmark](plans/BROWSER_STREAMS.md#windows-11-validation).
+- [x] Add opt-in [performance profiles](plans/BROWSER_STREAMS.md#performance-profiles) for Auto, preserve manual choices and prefer compatible codecs on UHD 620.
+- [x] Add a grid dashboard, JSON export and a [local benchmark](plans/BROWSER_STREAMS.md#run-the-portable-benchmark) at 1, 4, 9 and 16 tiles. Verify cleanup on completion and cancellation.
 - [ ] On the Windows 11 T490 with UHD 620, compare 720p and 480p ceilings using MPV and VLC hardware decoding.
 - [ ] On the Windows 11 Ryzen 9950X3D with RTX 5070 Ti, compare unrestricted Auto with a 1080p ceiling.
 - [ ] At 1, 4, 9 and 16 tiles, record active decoder, CPU, GPU Video Decode, memory, dropped frames, stalls and startup time.
-- [ ] Use those measurements to choose machine profiles, quality thresholds and browser concurrency. Keep manual quality choices intact.
+- [ ] Use those measurements to calibrate machine profiles, quality thresholds and browser concurrency. Keep manual quality choices intact.
 
 ### Phase 4 — Live recovery and resource management
 

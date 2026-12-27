@@ -39,6 +39,7 @@ def run_self_check(files: list[str]) -> int:
     if os.getenv("GP_CHECK_BROWSER") == "1":
         if sys.platform == "win32" and getattr(sys, "frozen", False):
             checks.append(Check("yt-dlp Node runtime", _check_bundled_node))
+            checks.append(Check("Performance counters", _check_performance))
         checks.append(Check("Playwright", _check_browser))
 
     for file in files:
@@ -278,6 +279,20 @@ def _decoded(frames: int, has_audio: bool) -> CheckResult:
         return _passed("picture and sound decoded")
 
     return _failed(f"{frames} frames, {'' if has_audio else 'no '}sound decoded")
+
+
+def _check_performance() -> CheckResult:
+    from gridplayer.models.performance import hardware
+    from gridplayer.utils.performance import Monitor
+
+    monitor = Monitor()
+    try:
+        monitor.sample()
+        if not monitor.sample()["rss_mib"]:
+            return _failed("No process memory reading")
+        return _passed(hardware())
+    finally:
+        monitor.gpu.close()
 
 
 def _check_bundled_node() -> CheckResult:

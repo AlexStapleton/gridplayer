@@ -351,6 +351,7 @@ _default_settings = {
     "internal/gl_line_fix": GLLineFix.AUTO,
     "streaming/hls_via_streamlink": True,
     "streaming/auto_pressure": False,
+    "streaming/performance_profile": "custom",
     "streaming/auto_max_height": 0,
     "streaming/browser_media": BrowserMedia.AUTO,
     "streaming/resolver_priority": URLResolver.STREAMLINK,

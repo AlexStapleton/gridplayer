@@ -17,6 +17,7 @@ from dataclasses import replace
 from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage
 
+from gridplayer.models import performance
 from gridplayer.models.stream import Stream
 from gridplayer.mpv_player import abilities
 from gridplayer.mpv_player.conf import conf_lines
@@ -371,7 +372,10 @@ class VideoDriverMpv(VideoDriverBase):
             media_input,
             hwdec=self._hwdec,
             skip_frames=Settings().get("player/mpv_skip_frames"),
-            picture_quality=Settings().get("player/mpv_picture_quality"),
+            picture_quality=performance.picture_quality(
+                Settings().get("streaming/performance_profile"),
+                Settings().get("player/mpv_picture_quality"),
+            ),
             direct_rendering=Settings().get("player/mpv_direct_rendering"),
             is_software=self._is_software,
             cpu_when_low=self._cpu_when_low,

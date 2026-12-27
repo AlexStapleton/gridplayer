@@ -441,6 +441,21 @@ PAGES = (
     Group(
         translate("SettingsDialog", "Advanced"),
         Page(
+            "performance",
+            translate("SettingsDialog", "Performance"),
+            Section(
+                translate("SettingsDialog", "Automatic stream quality"),
+                "streaming/performance_profile",
+                "streaming/auto_max_height",
+                "streaming/auto_pressure",
+            ),
+            icon="page-decoder",
+            note=translate(
+                "SettingsDialog",
+                "The lower of the profile and maximum stream height applies to Auto. Efficiency uses fast scaling when MPV picture quality is Auto. Open Performance from the player menu to measure playback.",
+            ),
+        ),
+        Page(
             "decoder",
             translate("SettingsDialog", "Video Decoder"),
             Section(
@@ -453,8 +468,6 @@ PAGES = (
                 Indented("player/mpv_direct_rendering"),
                 Indented("player/mpv_skip_frames"),
                 Indented("player/mpv_seek_precision"),
-                "streaming/auto_max_height",
-                "streaming/auto_pressure",
                 "player/display_server",
                 Slot("driver_notice", under_card=True),
             ),

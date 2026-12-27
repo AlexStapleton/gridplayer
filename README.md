@@ -4,6 +4,12 @@
 [![Github All Releases](https://img.shields.io/github/downloads/vzhd1701/gridplayer/total.svg)](https://github.com/vzhd1701/gridplayer/releases/latest)
 [![Crowdin](https://badges.crowdin.net/gridplayer/localized.svg)](https://crowdin.com/project/gridplayer)
 
+## Windows x64 fork
+
+[Download GridPlayer 0.8.0 portable](https://github.com/AlexStapleton/gridplayer/releases/download/v0.8.0-windows/GridPlayer-0.8.0-win64-browser-portable.zip) · [Performance profiles and benchmark](docs/plans/BROWSER_STREAMS.md#performance-profiles) · [Roadmap](docs/ROADMAP.md)
+
+Extract the entire ZIP and run GridPlayer.exe. Optional browser discovery uses Microsoft Edge. The original project links below point to upstream releases.
+
 ## Screenshots
 
 [![Screenshot 1](https://raw.githubusercontent.com/vzhd1701/gridplayer/master/resources/public/screenshot-001-thumb.png)](https://raw.githubusercontent.com/vzhd1701/gridplayer/master/resources/public/screenshot-001.png)

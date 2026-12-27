@@ -504,3 +504,18 @@ def test_auto_feed_is_bounded_and_never_overrides_a_pin(mocker):
     assert block.reload.call_count == 2
     stream.begin_resolution(page)
     assert not stream.feed_for(page)
+
+
+def test_profile_applies_to_physical_pixels_and_leaves_manual_alone(mocker):
+    block = _block(mocker, pane_height=300)
+    block.devicePixelRatioF.return_value = 2.0
+    Settings().set("streaming/performance_profile", "quality")
+    block.stream.load_quality(STREAM_QUALITY_AUTO)
+    assert block.stream.quality_playing == "1080p"
+    assert block.stream._live_height_cap(True) == 900
+    Settings().set("streaming/performance_profile", "efficiency")
+    block.stream._adapt()
+    assert block.stream.quality_playing == "720p"
+    block.stream.load_quality("1080p")
+    block.stream._adapt()
+    assert block.stream.quality_playing == "1080p"

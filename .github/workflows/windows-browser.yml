@@ -3,6 +3,7 @@ name: Windows portable with browser discovery
 on:
   push:
     branches: [windows-browser-test]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+-windows"]
   workflow_dispatch:
   workflow_call:
 
@@ -16,6 +17,8 @@ concurrency:
 jobs:
   portable:
     runs-on: windows-latest
+    outputs:
+      package: ${{ steps.package.outputs.name }}
     timeout-minutes: 45
     defaults:
       run:
@@ -38,14 +41,21 @@ jobs:
           command -v 7z
           test -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
       - name: Build x64 browser package
+        id: package
         run: |
           just build-win-browser
-          mv dist/*-win64-browser-portable.zip "dist/GridPlayer-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:8}-win64-browser-portable.zip"
+          name="GridPlayer-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:8}-win64-browser-portable.zip"
+          mv dist/*-win64-browser-portable.zip "dist/$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - name: Verify packaged browser driver and play a clip with VLC and MPV
         run: |
           7z x -bd -o"$RUNNER_TEMP/portable" dist/*-win64-browser-portable.zip > /dev/null
           app="$RUNNER_TEMP/portable/GridPlayer"
           test -d "$app/portable_data"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version=$(python -c "from gridplayer.version import __version__; print(__version__)")
+            test "$GITHUB_REF_NAME" = "v$version-windows"
+          fi
           driver="$app/_internal/playwright/driver"
           "$driver/node.exe" "$driver/package/cli.js" --version
           "$app/GridPlayer.exe" --self-check "$PWD/tests/data/self_check.mp4" \
@@ -70,3 +80,38 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    if: github.repository == 'AlexStapleton/gridplayer' && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: portable
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.portable.outputs.package }}
+      - name: Publish verified Windows portable package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ needs.portable.outputs.package }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          version="${version%-windows}"
+          zip="GridPlayer-$version-win64-browser-portable.zip"
+          mv "$PACKAGE" "$zip"
+          unzip -tq "$zip"
+          sha256sum "$zip" > "$zip.sha256"
+          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "GridPlayer $version for Windows x64" \
+            --notes "Portable build of the AlexStapleton fork for Windows 11 x64.
+
+          Download **$zip**, extract the entire folder and run **GridPlayer.exe**. Keep portable_data in place. No separate Python or uv installation is needed. Optional browser discovery uses Microsoft Edge.
+
+          Choose **Settings → Advanced → Performance** for quality profiles. Custom preserves existing settings. Automatic selects a starting profile for UHD 620 or RTX 5070 Ti. Open **Performance** from the player menu for live diagnostics and JSON export. Start with an empty grid to benchmark a local clip.
+
+          Includes optional Playwright discovery for authorized sources, feed selection and YouTube seek recovery. Hardware profiles still need calibration on both target machines.
+
+          [Benchmark instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/BROWSER_STREAMS.md#run-the-portable-benchmark)"

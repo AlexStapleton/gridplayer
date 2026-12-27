@@ -38,6 +38,15 @@ def _no_ytdlp_update() -> str | None:
 
 
 STREAMING_FIELDS: tuple[SettingField, ...] = (
+    ComboField(
+        settings_key="streaming/performance_profile",
+        label=translate("SettingsDialog", "Performance profile"),
+        choices=choices.performance_profiles,
+        tooltip=translate(
+            "SettingsDialog",
+            "Automatic uses Balanced on UHD 620, Maximum Quality on RTX 5070 Ti and Custom elsewhere. Custom keeps your existing settings. Manual stream choices are preserved.",
+        ),
+    ),
     CheckboxField(
         settings_key="streaming/auto_pressure",
         label=translate(

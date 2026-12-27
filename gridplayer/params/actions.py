@@ -3974,6 +3974,10 @@ ACTIONS = MappingProxyType(
             "func": "close_playlist",
             "enable_if": OR("is_videos", "is_playlist_saved", "is_playlist_changed"),
         },
+        "Performance": {
+            "title": translate("Actions", "Performance"),
+            "func": "performance",
+        },
         "Settings": {
             "title": translate("Actions", "Settings"),
             "key": "F6",

@@ -22,7 +22,7 @@ SECTIONS = (
     ("General", ("Player", "Shortcuts", "Language")),
     ("Defaults", ("Playlist", "New Videos")),
     ("Streaming", ("Link Resolution", "yt-dlp", "SponsorBlock", "Cookies", "Network")),
-    ("Advanced", ("Video Decoder", "Logging")),
+    ("Advanced", ("Performance", "Video Decoder", "Logging")),
 )
 
 # which page each entry has to open, named independently of the binding
@@ -38,6 +38,7 @@ PAGES = {
     "SponsorBlock": "page_sponsorblock",
     "Cookies": "page_cookies",
     "Network": "page_network",
+    "Performance": "page_performance",
     "Video Decoder": "page_decoder",
     "Logging": "page_logging",
 }

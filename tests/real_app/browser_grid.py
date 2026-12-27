@@ -7,6 +7,7 @@ from time import monotonic
 
 import psutil
 
+from gridplayer.utils.performance import Monitor
 from tests.real_app.bench.common import nested, usage
 from tests.real_app.browser_churn import _browser_children
 from tests.real_app.browser_discovery import SETTINGS as BROWSER_SETTINGS
@@ -16,6 +17,7 @@ SETTINGS = {
     **BROWSER_SETTINGS,
     "playlist/warn_many_cells": False,
     "streaming/auto_max_height": int(os.getenv("GP_GRID_CAP", "0")),
+    "streaming/performance_profile": os.getenv("GP_GRID_PROFILE", "custom"),
     "streaming/auto_pressure": os.getenv("GP_GRID_PRESSURE") == "1",
 }
 
@@ -37,6 +39,8 @@ def _sample(tile):
     return {
         "playing": True,
         "height": tile.stream.pane_height_px,
+        "stalls": tile.buffering.stalls,
+        "first_frame_ms": tile.stream.first_frame_ms,
         "quality": tile.stream.quality_playing,
         "waiting": tile.buffering.is_waiting,
         "decoder": stats.decoder,
@@ -67,6 +71,7 @@ def scenario(d):
         "driver": os.getenv("REAL_APP_VIDEO_DRIVER"),
         "window_height": d.player.height(),
         "scale": d.player.devicePixelRatioF(),
+        "profile": SETTINGS["streaming/performance_profile"],
         "cap": SETTINGS["streaming/auto_max_height"],
         "pressure": SETTINGS["streaming/auto_pressure"],
         "samples": [],
@@ -79,16 +84,22 @@ def scenario(d):
         process.cpu_percent()
     for tile in d.cells:
         _sample(tile)
-    for _ in range(int(os.getenv("GP_GRID_SECONDS", "30"))):
-        nested(1)
-        cpu = sum(p.cpu_percent() for p in processes if p.is_running())
-        result["samples"].append(
-            {
-                "elapsed": round(monotonic() - start, 2),
-                "cpu_percent_one_core": round(cpu, 1),
-                "tiles": [_sample(tile) for tile in d.cells],
-            }
-        )
+    monitor = Monitor()
+    try:
+        monitor.sample()
+        for _ in range(int(os.getenv("GP_GRID_SECONDS", "30"))):
+            nested(1)
+            cpu = sum(p.cpu_percent() for p in processes if p.is_running())
+            result["samples"].append(
+                {
+                    "elapsed": round(monotonic() - start, 2),
+                    "cpu_percent_one_core": round(cpu, 1),
+                    "resources": monitor.sample(),
+                    "tiles": [_sample(tile) for tile in d.cells],
+                }
+            )
+    finally:
+        monitor.gpu.close()
     result["usage"] = usage()
     (Path(d.out) / "grid.json").write_text(json.dumps(result, indent=2))
     d.check(

@@ -1053,6 +1053,7 @@ SECTIONS = MappingProxyType(
             "Save Playlist As",
             "Close Playlist",
             "---",
+            "Performance",
             "Settings",
             "About",
             "---",

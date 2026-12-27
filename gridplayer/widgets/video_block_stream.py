@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from PyQt6.QtCore import QTimer
 
 from gridplayer.dialogs.input_dialog import QCustomSpinboxInput
+from gridplayer.models import performance
 from gridplayer.models.audio_selection import (
     AudioDefault,
     AudioLanguage,
@@ -576,7 +577,9 @@ class StreamControl(VideoBlockPart):
 
         limit = self.auto_height_limit if is_auto else 0
         if is_auto:
-            quality, stream = ladder.fit_to_height(self.pane_height_px, limit)
+            quality, stream = performance.fit(
+                ladder, self.performance_profile, self.pane_height_px, limit
+            )
         else:
             quality, stream = ladder.by_quality(wanted_quality)
 
@@ -656,10 +659,15 @@ class StreamControl(VideoBlockPart):
         )
 
     @property
+    def performance_profile(self):
+        return Settings().get("streaming/performance_profile")
+
+    @property
     def auto_height_limit(self) -> int:
         fixed = max(0, Settings().get("streaming/auto_max_height"))
-        dynamic = self._pressure.limit
-        return min(fixed, dynamic) if fixed and dynamic else fixed or dynamic
+        return performance.height_limit(
+            self.performance_profile, fixed, self._pressure.limit
+        )
 
     def _live_height_cap(self, is_auto: bool, limit: int = 0) -> int:
         """How tall a picture to pick of a live manifest, which offers one rung
@@ -669,7 +677,10 @@ class StreamControl(VideoBlockPart):
         if not is_auto:
             return 0
 
-        height = self.pane_height_px or HIDDEN_PANE_HEIGHT_PX
+        height = (
+            performance.target_height(self.performance_profile, self.pane_height_px)
+            or HIDDEN_PANE_HEIGHT_PX
+        )
         return min(height, limit) if limit else height
 
     def _languages_asked(self) -> str:
@@ -759,8 +770,11 @@ class StreamControl(VideoBlockPart):
             self._adapt_timer.start(self._adapt_delay_ms)
             return
 
-        quality, _ = self.ladder.fit_to_height(
-            self.pane_height_px, self.auto_height_limit
+        quality, _ = performance.fit(
+            self.ladder,
+            self.performance_profile,
+            self.pane_height_px,
+            self.auto_height_limit,
         )
 
         if quality == self._quality_playing:
