@@ -18,6 +18,7 @@ from gridplayer.params.static import (
     AudioChannelMode,
     AudioTrackMode,
     Background,
+    BrowserMedia,
     CacheMode,
     ColorScheme,
     DeleteMode,
@@ -735,6 +736,22 @@ def screenshot_formats() -> dict:
     return {
         ScreenshotFormat.PNG: "PNG",
         ScreenshotFormat.JPG: "JPG",
+    }
+
+
+def auto_max_heights() -> dict:
+    return {
+        0: translate("SettingsDialog", "No limit"),
+        **{height: f"{height}p" for height in (180, 360, 480, 720, 1080, 1440, 2160)},
+    }
+
+
+def browser_media() -> dict:
+    return {
+        BrowserMedia.AUTO: translate("SettingsDialog", "Auto"),
+        BrowserMedia.HLS: "HLS",
+        BrowserMedia.DASH: "DASH",
+        BrowserMedia.FILE: "MP4 / WebM",
     }
 
 

@@ -1555,6 +1555,18 @@ ACTIONS = MappingProxyType(
             "func": ("active", "sync.reset_offset"),
             "show_if": "is_active_seekable",
         },
+        "Playback Statistics": {
+            "title": translate("Actions", "Playback Statistics"),
+            "icon": "empty",
+            "func": ("active", "stream.show_statistics"),
+            "show_if": "is_active_initialized",
+        },
+        "Browser Feed": {
+            "title": translate("Actions", "Browser Feed"),
+            "icon": "stream-quality",
+            "show_if": "has_browser_feeds",
+            "menu_generator": "menu_generator_browser_feeds",
+        },
         "Stream Quality": {
             "title": translate("Actions", "Stream Quality"),
             "icon": "stream-quality",

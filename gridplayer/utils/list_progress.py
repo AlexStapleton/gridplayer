@@ -43,10 +43,12 @@ class Throttled:
         # set, for it to end then with what it has read so far
         self._enough = enough
 
-    def __call__(self, what: str, count: int, of: int | None = None):
+    def check_stopped(self):
         if self._stop is not None and self._stop.is_set():
             raise ReadingStopped
 
+    def __call__(self, what: str, count: int, of: int | None = None):
+        self.check_stopped()
         if self._enough is not None and self._enough.is_set():
             raise ReadingEnough
 

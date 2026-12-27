@@ -39,6 +39,25 @@ def _no_ytdlp_update() -> str | None:
 
 STREAMING_FIELDS: tuple[SettingField, ...] = (
     CheckboxField(
+        settings_key="streaming/auto_pressure",
+        label=translate(
+            "SettingsDialog", "Reduce Auto quality when playback struggles"
+        ),
+        tooltip=translate(
+            "SettingsDialog",
+            "Step down after repeated dropped frames or buffering. Restore quality gradually as playback recovers.",
+        ),
+    ),
+    ComboField(
+        settings_key="streaming/auto_max_height",
+        label=translate("SettingsDialog", "Maximum stream height on Auto"),
+        choices=choices.auto_max_heights,
+        tooltip=translate(
+            "SettingsDialog",
+            "Limit decoding load on this computer when several stream sizes are available. Best and manual choices ignore this limit.",
+        ),
+    ),
+    CheckboxField(
         settings_key="streaming/hls_via_streamlink",
         label=translate(
             "SettingsDialog", "Use Streamlink for HLS streams when possible"
@@ -91,6 +110,15 @@ STREAMING_FIELDS: tuple[SettingField, ...] = (
             " less.",
         ),
         unavailable=_no_ytdlp_update,
+    ),
+    ComboField(
+        settings_key="streaming/browser_media",
+        label=translate("SettingsDialog", "Preferred Playwright stream"),
+        choices=choices.browser_media,
+        tooltip=translate(
+            "SettingsDialog",
+            "Only for Playwright rules. Auto prefers adaptive streams. If the preferred type is unavailable, try the others.",
+        ),
     ),
     ResolverPatternsField(settings_key="streaming/resolver_patterns"),
     CheckboxField(

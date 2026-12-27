@@ -3,6 +3,7 @@ from abc import abstractmethod
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from gridplayer.models.playback_stats import PlaybackStats
 from gridplayer.params.static import SeekAim
 from gridplayer.utils.qt import MILLISECONDS, QABC
 from gridplayer.vlc_player.static import Media, MediaInput
@@ -36,6 +37,15 @@ class VideoDriverBase(QObject, metaclass=QABC):
         super().__init__(**kwargs)
 
         self._log = logging.getLogger(self.__class__.__name__)
+
+    _stats = PlaybackStats()
+
+    def stats_received(self, lost):
+        self._stats = PlaybackStats(dropped=lost)
+
+    def playback_stats(self):
+        """Return the latest sample, without blocking on the player."""
+        return self._stats
 
     def cleanup(self) -> None:
         """Release the player and wait until it is gone."""

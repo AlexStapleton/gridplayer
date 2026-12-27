@@ -42,6 +42,7 @@ class SettingsManager(ManagerBase):
     set_pause_minimized = pyqtSignal(bool)
     set_subtitle_encoding = pyqtSignal(str)
     set_bookmarks_shared = pyqtSignal(bool)
+    auto_height_changed = pyqtSignal()
     sponsorblock_changed = pyqtSignal()
     tray_settings_changed = pyqtSignal()
     background_changed = pyqtSignal()
@@ -138,6 +139,11 @@ class SettingsManager(ManagerBase):
             checks[c].emit(Settings().get(c))
 
         # one signal for the lot: the videos read what they need themselves
+        if self._setting_changes(
+            previous_settings, ("streaming/auto_max_height", "streaming/auto_pressure")
+        ):
+            self.auto_height_changed.emit()
+
         if self._setting_changes(previous_settings, SPONSORBLOCK_SETTINGS):
             self.sponsorblock_changed.emit()
 

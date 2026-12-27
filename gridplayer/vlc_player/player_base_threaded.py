@@ -21,6 +21,9 @@ class VlcPlayerThreaded(CommandLoopThreaded, VlcPlayerBase):
     def notify_error(self, error, vlc_lines=()):
         self.cmd_send("error_state", error, vlc_lines)
 
+    def notify_stats(self, lost):
+        self.cmd_send("stats_received", lost)
+
     def notify_time_changed(self, new_time):
         self.cmd_send("time_changed_emit", new_time)
 

@@ -119,3 +119,21 @@ def test_a_stored_choice_is_still_understood_after_it_stopped_being_offered(
     quality, _ = streams.by_quality(wanted)
 
     assert quality == expected
+
+
+@pytest.mark.parametrize(
+    ("sizes", "pane", "limit", "expected"),
+    [
+        (LADDER, 2160, 720, "720p"),
+        (LADDER, 300, 720, "360p"),
+        (("480p", "1080p"), 700, 720, "480p"),
+        (("480p", "1080p"), 1400, 360, "480p"),
+        (("360p", "720p60 [avc]", "Unknown"), 1440, 720, "720p60 [avc]"),
+        (("4500k", "9300k"), 720, 480, "9300k"),
+        (LADDER, 1200, 0, "1080p"),
+    ],
+)
+def test_local_height_limit(sizes, pane, limit, expected):
+    quality, stream = _streams(*sizes).fit_to_height(pane, max_height=limit)
+    assert quality == expected
+    assert stream.url == f"http://host/{expected}"

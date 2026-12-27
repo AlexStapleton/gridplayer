@@ -63,6 +63,7 @@ from gridplayer.widgets.video_block_subtitles import (
 LOADING_COMMANDS = frozenset(
     {
         "stream.switch_quality",
+        "stream.switch_feed",
         "reload",
         "stop_playback",
         "close",
@@ -160,6 +161,9 @@ class ActiveBlockManager(ManagerBase):
             "is_active_live": self.is_active_live,
             "is_active_still": self.is_active_still,
             "is_active_picture": self.is_active_picture,
+            "has_browser_feeds": self.has_browser_feeds,
+            "is_browser_feed": self.is_browser_feed,
+            "menu_generator_browser_feeds": self.menu_generator_browser_feeds,
             "is_active_multistream": self.is_active_multistream,
             "is_active_audio_language": self.is_active_audio_language,
             "is_active_audio_track": self.is_active_audio_track,
@@ -433,6 +437,39 @@ class ActiveBlockManager(ManagerBase):
             return False
 
         return self._ctx.active_block.video_driver.media_lib == MediaLib.MPV
+
+    def has_browser_feeds(self):
+        if self.is_no_active_block:
+            return False
+        stream = self._ctx.active_block.stream
+        return bool(stream.selected_feed) or len(stream.browser_feeds) > 1
+
+    def is_browser_feed(self, key):
+        return (
+            not self.is_no_active_block
+            and self._ctx.active_block.stream.selected_feed == key
+        )
+
+    def menu_generator_browser_feeds(self):
+        if not self.has_browser_feeds():
+            return []
+        stream = self._ctx.active_block.stream
+        choices = [("", translate("Actions", "Auto"))]
+        choices.extend(
+            (key, f"{kind} · {i}")
+            for i, (key, kind) in enumerate(stream.browser_feeds, 1)
+        )
+        return [
+            {
+                "title": title,
+                "icon": "play" if key and key == stream.browser_feed else "empty",
+                "func": ("active", "stream.switch_feed", key),
+                "check_if": ("is_browser_feed", key),
+                "is_choice": True,
+                "show_if": "has_browser_feeds",
+            }
+            for key, title in choices
+        ]
 
     def is_active_multistream(self):
         if self.is_no_active_block:

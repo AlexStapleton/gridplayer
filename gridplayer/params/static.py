@@ -733,10 +733,18 @@ class UnsavedChangesMode(AutoName):
     AUTO_SAVE_ASK = auto()
 
 
+class BrowserMedia(AutoName):
+    AUTO = auto()
+    HLS = auto()
+    DASH = auto()
+    FILE = auto()
+
+
 class URLResolver(AutoName):
     STREAMLINK = auto()
     YT_DLP = auto()
     DIRECT = auto()
+    BROWSER = auto()
 
 
 class ProxyMode(AutoName):

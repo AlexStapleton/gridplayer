@@ -1778,6 +1778,14 @@ class VlcPlayerBase(ABC):
 
         self._log.debug("The output shows no new pictures yet")
 
+    def read_stats(self):
+        # Only touch the native media on the thread that releases it.
+        if self._is_released or self._media_input_vlc is None:
+            return
+        stats = vlc.MediaStats()
+        available = self._media_input_vlc.get_stats(stats)
+        self.notify_stats(stats.lost_pictures if available else None)
+
     def _displayed_pictures(self) -> int | None:
         if self._media_input_vlc is None:
             return None

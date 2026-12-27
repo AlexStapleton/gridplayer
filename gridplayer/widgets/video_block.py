@@ -2513,13 +2513,19 @@ class VideoBlock(QWidget):
 
         # a file is never adaptive; a URL says so once its stream is picked
         self.stream.is_adaptive = False
+        self.stream.browser_source = ""
+        feed = self.stream.feed_for(str(self.video_params.uri))
 
         # read anew each time, for the link the library put in it last
         self._played_uri = None
 
         if self.is_resolved_first:
             self.status.show_resolving_link()
-            self.url_resolver.resolve(str(self.video_params.uri), self._item_headers)
+            uri = str(self.video_params.uri)
+            if feed:
+                self.url_resolver.resolve(uri, self._item_headers, feed)
+            else:
+                self.url_resolver.resolve(uri, self._item_headers)
         else:
             self._open(self.video_params.uri)
 
@@ -2583,6 +2589,9 @@ class VideoBlock(QWidget):
                 self.title = video.title
 
         self.streams = video.streams
+        self.stream.browser_source = video.browser_source
+        self.stream.browser_feeds = video.browser_feeds
+        self.stream.browser_feed = video.browser_feed
         self.is_live = video.is_live
 
         # kept, like the streams, through a switch of quality or of dub
@@ -2602,6 +2611,7 @@ class VideoBlock(QWidget):
         self.recovery.note_played()
         self.recovery.watch_stalls()
         self.buffering.start()
+        self.stream.watch_pressure()
         self.status.last_error = None
 
         # a fresh player has no pass behind it to compare times against

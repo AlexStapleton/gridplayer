@@ -53,6 +53,13 @@ _BODY_LENGTH_HEADERS = frozenset({"content-length", "transfer-encoding"})
 
 
 @dataclasses.dataclass
+class _Renewal:
+    lock: Lock = dataclasses.field(default_factory=Lock)
+    expires_at: float | None = None
+    streams: Streams | None = None
+
+
+@dataclasses.dataclass
 class RelayFailure:
     """Why a stream could not be relayed.
 
@@ -105,8 +112,7 @@ class StreamProxyServer(LocalHTTPServer):
         # rest of the burst waits and then reuses the result
         self._resolve_source = resolve_source
         self._refresh_lock = Lock()
-        self._refresh_locks: dict[str, Lock] = {}
-        self._refreshed: dict[str, tuple[float, Streams | None]] = {}
+        self._renewals: dict[tuple[str, str, frozenset[tuple[str, str]]], _Renewal] = {}
 
         self._ns_uuid = uuid4()
 
@@ -319,6 +325,9 @@ class StreamProxyServer(LocalHTTPServer):
 
         return {**params, "owner": owner} if owner else params
 
+    def session_for(self, options) -> StreamSession:
+        return self.get_session(self._add_session(options))
+
     def _add_session(self, stream_session) -> str:
         session_id = self.generate_id(stream_session)
 
@@ -340,29 +349,40 @@ class StreamProxyServer(LocalHTTPServer):
         return stream_id
 
     def _refresh_source(self, origin: StreamOrigin) -> Streams | None:
+        # Qualities share a lookup, but the same page with a different
+        # referrer or user agent can resolve to a different signed stream.
+        key = origin.url, origin.browser_feed, frozenset((origin.headers or {}).items())
         with self._refresh_lock:
-            source_lock = self._refresh_locks.setdefault(origin.url, Lock())
+            now = time.monotonic()
+            # Drop expired results and their locks together. An in-flight
+            # resolution has no expiry until it finishes.
+            self._renewals = {
+                source: entry
+                for source, entry in self._renewals.items()
+                if entry.expires_at is None or entry.expires_at > now
+            }
+            entry = self._renewals.setdefault(key, _Renewal())
 
-        with source_lock:
-            refreshed_at, streams = self._refreshed.get(origin.url, (0.0, None))
-
-            if time.monotonic() - refreshed_at < REFRESH_COOLDOWN:
+        with entry.lock:
+            if entry.expires_at is None:
+                entry.streams = self._resolve_streams(origin)
+                with self._refresh_lock:
+                    entry.expires_at = time.monotonic() + REFRESH_COOLDOWN
+            else:
                 self._log.debug("Reusing the source resolved a moment ago")
-                return streams
 
-            streams = self._resolve_streams(origin)
-
-            self._refreshed[origin.url] = (time.monotonic(), streams)
-
-            return streams
+            return entry.streams
 
     def _resolve_streams(self, origin: StreamOrigin) -> Streams | None:
-        self._log.debug(f"Resolving {origin.url} again to renew expired stream URLs")
+        self._log.debug("Resolving the source again to renew expired stream URLs")
 
         headers = dict(origin.headers) if origin.headers else None
 
         try:
-            resolved = self._resolve_source(origin.url, headers=headers)
+            options = (
+                {"browser_feed": origin.browser_feed} if origin.browser_feed else {}
+            )
+            resolved = self._resolve_source(origin.url, headers=headers, **options)
         except Exception as e:
             log_failure(self._log, "Failed to resolve source again", e)
             return None
@@ -384,7 +404,7 @@ class StreamProxyServer(LocalHTTPServer):
         if fresh.session is None:
             return None
 
-        session = self.get_session(self._add_session(fresh.session))
+        session = self.session_for(fresh.session)
 
         try:
             init_fragment, fragments = session.playlist_segments(fresh)
@@ -599,6 +619,13 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
                 return
 
             try:
+                # The player keeps its original proxy URL, including the
+                # session id. A renewed URL may need different headers.
+                if (
+                    stream_params.session
+                    and stream_params.session != stream_session.options
+                ):
+                    stream_session = self.server.session_for(stream_params.session)
                 stream = stream_session.get_stream(stream_params)
             except RuntimeError as err:
                 self._log.error(f"Cannot handle stream: {err}")

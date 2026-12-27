@@ -146,7 +146,7 @@ def test_the_pane_is_measured_in_the_pixels_the_screen_has(mocker):
     block = _block(mocker, pane_height=300)
     block.devicePixelRatioF.return_value = 2.0
 
-    assert block.stream._pane_height_px == 600
+    assert block.stream.pane_height_px == 600
 
 
 def test_a_settled_pane_switches_to_the_rung_that_now_fits(mocker):
@@ -347,3 +347,102 @@ def test_the_status_says_a_stream_by_its_size_alone(mocker, quality, said):
     block = _block(mocker, playing=quality)
 
     assert block.stream.quality_detail() == said
+
+
+def test_browser_diagnostics_follow_tile_and_quality(mocker, caplog):
+    block = _block(mocker, pane_height=350)
+    block.devicePixelRatioF.return_value = 2.0
+    block.stream.browser_source = "HLS"
+
+    with caplog.at_level(logging.INFO, logger="test"):
+        block.stream.load_quality(STREAM_QUALITY_AUTO)
+        assert block.stream.quality_detail() == "Playwright · HLS · 720p"
+        block.stream.load_quality("360p")
+
+    assert block.stream.quality_detail() == "Playwright · HLS · 360p"
+    assert "tile_height=700 auto=True limit=0 renditions=3" in caplog.text
+    assert "tile_height=700 auto=False limit=0 renditions=3" in caplog.text
+    assert "http://" not in caplog.text
+
+
+def test_local_ceiling_on_load_and_resize_keeps_manual_choices(mocker):
+    block = _block(mocker, pane_height=800)
+    Settings().set("streaming/auto_max_height", 720)
+    block.stream.load_quality(STREAM_QUALITY_AUTO)
+    assert block.stream.quality_playing == "720p"
+    block.height.return_value = 1200
+    block.stream._adapt()
+    block.reset.assert_not_called()
+    block.stream.load_quality(STREAM_QUALITY_BEST)
+    assert block.stream.quality_playing == "1080p"
+    block.stream.load_quality("1080p")
+    assert block.stream.quality_playing == "1080p"
+
+
+def test_removing_ceiling_restores_auto(mocker):
+    block = _adapting(mocker, playing="720p", pane_height=1000)
+    Settings().set("streaming/auto_max_height", 720)
+    block.stream._adapt()
+    block.stream.load_quality.assert_not_called()
+    Settings().reset("streaming/auto_max_height")
+    block.stream._adapt()
+    block.stream.load_quality.assert_called_once_with(STREAM_QUALITY_AUTO)
+
+
+def test_live_limit_respects_physical_pane_height(mocker):
+    block = _block(mocker, pane_height=500)
+    block.devicePixelRatioF.return_value = 2.0
+    assert block.stream._live_height_cap(True, 720) == 720
+    assert block.stream._live_height_cap(True, 1440) == 1000
+    assert block.stream._live_height_cap(False, 720) == 0
+    block.height.return_value = 0
+    assert block.stream._live_height_cap(True, 360) == 360
+
+
+@pytest.mark.parametrize(
+    "quality", [STREAM_QUALITY_BEST, STREAM_QUALITY_AUDIO_ONLY, "720p"]
+)
+def test_pressure_only_polls_auto(mocker, quality):
+    Settings().set("streaming/auto_pressure", True)
+    block = _block(mocker, quality=quality)
+    block.stream.watch_pressure()
+    block.stream._pressure_timer.start.assert_not_called()
+
+
+def test_pressure_cannot_raise_the_fixed_ceiling(mocker):
+    Settings().set("streaming/auto_pressure", True)
+    Settings().set("streaming/auto_max_height", 720)
+    block = _block(mocker)
+    stream = block.stream
+    stream.watch_pressure()
+    stream._pressure_timer.start.assert_called_once_with(2000)
+    stream._pressure.limit = 1080
+    assert stream.auto_height_limit == 720
+    stream._pressure.limit = 360
+    assert stream.auto_height_limit == 360
+    Settings().set("streaming/auto_pressure", False)
+    stream.watch_pressure()
+    assert stream.auto_height_limit == 720
+    stream._pressure_timer.stop.assert_called()
+
+
+def test_closing_a_tile_skips_sampling_and_clears_warnings(mocker):
+    block = _block(mocker)
+    block.is_closing = True
+    block.stream._pressure.busy = 2
+    block.stream._sample_pressure()
+    block.video_driver.video_driver.playback_stats.assert_not_called()
+    assert block.stream._pressure.busy == 0
+
+
+def test_duplicate_sizes_do_not_need_a_pressure_timer(mocker):
+    Settings().set("streaming/auto_pressure", True)
+    block = _block(mocker)
+    block.streams = Streams(
+        {
+            name: Stream(url="http://host/a", protocol="http")
+            for name in ("360p AVC", "360p VP9")
+        }
+    )
+    block.stream.watch_pressure()
+    block.stream._pressure_timer.start.assert_not_called()

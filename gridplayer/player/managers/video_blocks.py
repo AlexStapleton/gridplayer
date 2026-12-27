@@ -856,6 +856,11 @@ class VideoBlocksManager(ManagerBase):
         for vb in self._ctx.video_blocks:
             vb.subtitles.set_encoding(encoding)
 
+    def adapt_streams(self):
+        for vb in self._ctx.video_blocks:
+            vb.stream.watch_pressure()
+            vb.stream.schedule_adapt()
+
     def apply_sponsorblock_settings(self):
         """Mark and skip in the videos already open as the settings now say.
 

@@ -39,6 +39,10 @@ class StreamSession:
 
         self._apply_settings()
 
+    @property
+    def options(self) -> StreamSessionOpts:
+        return self._stream_session
+
     def get_stream(self, stream: Stream):
         self._sync_settings()
 

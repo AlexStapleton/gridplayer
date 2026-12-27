@@ -544,6 +544,11 @@ class VideoDriverMpv(VideoDriverBase):
         if self._player is not None:
             self._player.set_on_show(is_on_show)
 
+    def playback_stats(self):
+        return (
+            self._player.playback_stats() if self._player else super().playback_stats()
+        )
+
     def snapshot(self):
         self.snapshot_taken_emit("")
 

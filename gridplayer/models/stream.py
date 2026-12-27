@@ -50,6 +50,7 @@ class StreamOrigin:
     # what the page itself was fetched with, a channel list's user agent
     # and referrer, to fetch it again with
     headers: HashableDict | None = None
+    browser_feed: str = ""
 
 
 @dataclass(frozen=True)
@@ -300,20 +301,42 @@ class Streams:
         # an empty ladder
         return Streams(matching) if matching else self
 
-    def fit_to_height(self, height: int) -> tuple[str, Stream]:
+    @property
+    def heights(self) -> set[int]:
+        return {h for key in self.video_streams if (h := _quality_height(key))}
+
+    @staticmethod
+    def height_of(quality: str | None) -> int | None:
+        return _quality_height(quality) if quality else None
+
+    def fit_to_height(self, height: int, max_height: int = 0) -> tuple[str, Stream]:
         """Pick the cheapest rung that still fills a box this tall.
 
         Anything below the box would be upscaled into a blurrier picture than
         the pane can show, so the smallest one that is not is the best deal.
         """
 
+        # A sparse ladder might jump straight from 480p to 1080p.
+        # Clamping the pane height alone would overshoot a 720p limit.
+        fallback = None
         for quality, stream in self.video_streams.items():
             stream_height = _quality_height(quality)
+            if stream_height is None:
+                continue
 
-            if stream_height is not None and stream_height >= height:
+            if max_height > 0:
+                if stream_height > max_height:
+                    # No smaller size yet. Keep the cheapest oversized
+                    # video in case none of the offered sizes fits.
+                    if fallback is None:
+                        fallback = quality, stream
+                    continue
+                fallback = quality, stream
+
+            if stream_height >= height:
                 return quality, stream
 
-        return self.best
+        return fallback or self.best
 
     def by_quality(self, quality: str) -> tuple[str, Stream]:
         # the worst ones are no longer offered anywhere, but they are still

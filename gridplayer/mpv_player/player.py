@@ -27,6 +27,7 @@ from PyQt6.QtGui import QImage
 from gridplayer.models.audio_device import AudioDevice, resolve_device_id
 from gridplayer.models.audio_effects import AudioEffects
 from gridplayer.models.chapter import Chapter
+from gridplayer.models.playback_stats import PlaybackStats
 from gridplayer.models.subtitle_selection import SubtitleExternal, track_of_file
 from gridplayer.models.subtitle_style import SubtitleStyle, put_style, style_of
 from gridplayer.models.video_picture import VideoPicture
@@ -2325,6 +2326,19 @@ class MpvPlayer(QObject):
         self._follow_time()
 
         self.paused_changed.emit(self.is_paused)
+
+    _stats = PlaybackStats()
+
+    def playback_stats(self):
+        self.command(
+            "expand-text",
+            "${hwdec-current:}|${=frame-drop-count:}|${=decoder-frame-drop-count:}|${=demuxer-cache-duration:}",
+            callback=self._stats_read,
+        )
+        return self._stats
+
+    def _stats_read(self, error, text):
+        self._stats = PlaybackStats.from_mpv(text if error is None else None)
 
     def _on_hwdec(self, _name, value) -> None:
         # None isn't sure to be followed by what it is now, with no hardware for the codec

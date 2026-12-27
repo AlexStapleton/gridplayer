@@ -25,7 +25,7 @@ allow_http_in_playlists()
 DIRECT_SERVICE = "direct"
 
 
-class ResolverBase(ABC):
+class URLResolverBase(ABC):
     def __init__(self, url: str, headers: dict[str, str] | None = None, progress=None):
         self._log = logging.getLogger(self.__class__.__name__)
 
@@ -39,6 +39,15 @@ class ResolverBase(ABC):
         # to be, where the resolver can tell: ("items", count)
         self.progress = progress
 
+    @staticmethod
+    @abstractmethod
+    def is_able_to_handle(url) -> bool: ...
+
+    @abstractmethod
+    def resolve(self) -> ResolvedVideo: ...
+
+
+class ResolverBase(URLResolverBase):
     @property
     @abstractmethod
     def title(self) -> str: ...
@@ -82,10 +91,6 @@ class ResolverBase(ABC):
 
         return ()
 
-    @staticmethod
-    @abstractmethod
-    def is_able_to_handle(url) -> bool: ...
-
     def resolve(self) -> ResolvedVideo:
         return ResolvedVideo(
             title=self.title,
@@ -100,6 +105,8 @@ class ResolverBase(ABC):
 
 
 class DirectResolver(ResolverBase):
+    force_relay = False
+
     @property
     def title(self) -> str:
         return self.url
@@ -123,7 +130,7 @@ class DirectResolver(ResolverBase):
         otherwise be quietly dropped.
         """
 
-        if not needs_relay(self.url):
+        if not self.force_relay and not needs_relay(self.url):
             return Streams({"generic": Stream(url=self.url, protocol="direct")})
 
         self._log.debug("URL needs more than VLC has, relaying it through the proxy")

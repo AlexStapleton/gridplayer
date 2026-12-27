@@ -209,6 +209,7 @@ class Player(QWidget, ManagersManager):
                 ("set_single_mode_strip_side", "single_mode.relayout"),
                 ("set_single_mode_crop", "single_mode.apply_crop"),
                 ("set_pause_minimized", "window_state.set_pause_minimized"),
+                ("auto_height_changed", "video_blocks.adapt_streams"),
                 ("overlay_changed", "video_blocks.apply_overlay_settings"),
                 (
                     "set_subtitle_encoding",

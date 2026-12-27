@@ -49,6 +49,11 @@ class VLCVideoDriverThreaded(CommandLoopThreaded, VideoDriverBase):
     def load_video(self, media_input: MediaInput):
         self.cmd_send("load_video", media_input)
 
+    def playback_stats(self):
+        if not self._is_cleanup_started:
+            self.cmd_send("read_stats")
+        return self._stats
+
     def snapshot(self):
         self.cmd_send("snapshot")
 

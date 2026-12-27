@@ -248,6 +248,25 @@ and later, and on Linux with NVIDIA. Elsewhere Auto decodes on the GPU.
 If memory keeps growing as you close videos that way, as it can on NVIDIA, turn off "Hand frames
 straight to the GPU". It costs a little more CPU, which only shows once the CPU can't keep up.
 
+### Limiting stream quality on this computer
+
+Select **Auto** in the stream quality menu. In **Settings -> Advanced -> Video Decoder**,
+set **Maximum stream height on Auto**. The default is **No limit**. This setting stays on
+the computer, so the same playlist can use different limits on different machines.
+It applies to streams with known sizes, including streams found with Playwright.
+
+For a Windows 11 laptop with integrated graphics, try 720p first and 480p for a dense grid.
+On a Windows 11 desktop with a dedicated GPU, start with **No limit**. These are starting
+points. Compare the same grid in Task Manager under **Performance -> GPU -> Video Decode**
+and check CPU use and playback smoothness before raising the limit.
+
+GridPlayer measures each tile in physical pixels. If a 900-pixel tile has a 720p limit and
+the source offers 360p, 480p and 1080p, Auto chooses 480p. If every available size exceeds
+the limit it uses the cheapest known size. **Best** and manual choices take precedence.
+A change takes effect after the quality adaptation delay for open Auto streams with
+multiple sizes. For a live DASH manifest handled by MPV, reload the stream to apply the
+limit. VLC handles live DASH quality internally. A single file keeps its original size.
+
 ### MPV's video output
 
 Hardware with MPV gets the picture to the screen in one of three ways ("Video output"; the **?**
@@ -299,6 +318,74 @@ the controls in a see-through window over it. On X11 that takes a compositor, wh
 run. Without one, GridPlayer plays with VLC Software instead of VLC Hardware, and with MPV's Copy
 output instead of Direct. Start a compositor, such as [picom](https://github.com/yshui/picom), to
 use them.
+
+## Optional browser discovery
+
+For a trusted page you have permission to play that loads its media through JavaScript,
+run from a source checkout with [Playwright](https://playwright.dev/python/).
+
+```bash
+uv sync --locked --extra browser
+uv run --locked --extra browser playwright install chromium
+uv run --locked --extra browser gridplayer
+```
+
+You can set `GP_CHROMIUM_PATH` to a compatible Chromium executable instead of installing
+Playwright's build. Chromium needs a working process sandbox. The optional Windows x64
+package built with `just build-win-browser` uses installed Microsoft Edge by default.
+The standard Windows package omits Playwright.
+
+In **Settings -> Streaming -> Link Resolution -> Resolver priority patterns**, add a
+narrow host or URL pattern and choose **Playwright**. Only matching pages open a browser.
+Avoid catch-all rules, since links can also come from playlists. YouTube keeps its own
+yt-dlp handling. Remove the rule to turn discovery off.
+
+On the same page, **Preferred Playwright stream** applies to all Playwright rules.
+**Auto** takes the first adaptive stream it sees, giving a manifest a short time to
+follow a preview. Choose **HLS**, **DASH** or **MP4 / WebM** to prefer that type.
+If it hasn't appeared within 600 ms of the first media response, GridPlayer tries
+the other candidates it has seen. This preference does not enable discovery.
+
+GridPlayer opens one temporary headless browser at a time and observes the page for up to
+12 seconds. It looks for HLS or DASH manifests and MP4 or WebM media responses. It closes
+Chromium before playback and passes the stream to the usual resolvers, proxy and player.
+Choose **Auto** quality to fit available renditions to the tile. If discovery is unavailable
+or finds nothing, GridPlayer tries the usual resolvers on the original page.
+
+If multiple media URLs appear, use **Browser Feed** in the tile menu to choose one.
+The choice stays with that tile when you reload the same page. **Auto** restores the
+protocol preference. A missing selected feed produces an error so that you can choose
+another. URLs that differ only by query parameters count as one feed. Separate
+renditions and previews can appear in the list. Feed choices aren't saved in playlists.
+
+The temporary browser has no saved login. It doesn't click through prompts, export session
+cookies or handle DRM. Only the user agent, referrer and origin from a media request are
+carried over. A page that requires interaction or browser authentication may fail.
+
+While a browser stream opens or buffers, its status shows the format and, where
+available, the chosen quality. Search the log for `Playwright selected` to see the
+resolver, then `tile_height=` for the player, transport, tile height in physical pixels,
+Auto quality state and number of renditions. These entries describe the playback
+request. For MPV's actual decoder, look for `Decoding with:`.
+
+Open **Playback Statistics** in the tile menu for the video size, frame rate, dropped
+frames, buffering and retries. MPV can also report its hardware decoder and buffered
+seconds. A hardware decoder of `no` means software decoding. Missing readings show
+as unavailable.
+
+Under **Settings -> Advanced -> Video Decoder**, **Maximum stream height on Auto**
+limits resolution independently on each computer. When all available sizes exceed the
+limit, GridPlayer uses the smallest. **Reduce Auto quality when playback struggles**
+is off by default. Enable it for streams with multiple sizes to step down after sustained
+frame loss or buffering and step back up after about 30 quiet seconds per level.
+Manual quality, Best and audio-only choices bypass both controls.
+
+On Windows 11 with integrated graphics, start with MPV Hardware, **Decode on the CPU**
+set to Auto and **Auto** stream quality. Check **GPU -> Video Decode** in Task Manager
+as you add tiles. Compare the same stream and tile sizes when testing different outputs.
+
+To test with generated local HLS, DASH and MP4 media, run
+`uv run --locked --extra browser python -m tests.real_app.run tests/real_app/browser_discovery.py --out build/browser-smoke`.
 
 ## Streaming cookies
 

@@ -34,6 +34,7 @@ class PlayerProcessSingleVLCHWSP(QThread, VlcPlayerBase, metaclass=QABC):
     time_changed = pyqtSignal(MILLISECONDS)
     error_signal = pyqtSignal(str, tuple)
     update_status_signal = pyqtSignal(str, int)
+    stats_ready = pyqtSignal(object)
     snapshot_taken = pyqtSignal(str)
     screenshot_taken = pyqtSignal(str)
     # the size and the pixels' shape, None for that where not known
@@ -199,6 +200,9 @@ class PlayerProcessSingleVLCHWSP(QThread, VlcPlayerBase, metaclass=QABC):
     def notify_chapters_changed(self, chapters):
         self.chapters_changed.emit(chapters)
 
+    def notify_stats(self, lost):
+        self.stats_ready.emit(lost)
+
     def notify_snapshot_taken(self, snapshot_path):
         self.snapshot_taken.emit(snapshot_path)
 
@@ -229,6 +233,7 @@ class PlayerProcessSingleVLCHWSP(QThread, VlcPlayerBase, metaclass=QABC):
 
 class VideoDriverVLCHWSP(VideoDriverBase):
     cmd_load_video = pyqtSignal(MediaInput)
+    cmd_stats = pyqtSignal()
     cmd_snapshot = pyqtSignal()
     cmd_screenshot = pyqtSignal()
     cmd_play = pyqtSignal()
@@ -266,6 +271,8 @@ class VideoDriverVLCHWSP(VideoDriverBase):
             (self.player.load_video_done, self.load_video_done),
             (self.player.tracks_changed, self.tracks_changed_emit),
             (self.player.chapters_changed, self.chapters_changed_emit),
+            (self.player.stats_ready, self.stats_received),
+            (self.cmd_stats, self.player.read_stats),
             (self.player.snapshot_taken, self.snapshot_taken_emit),
             (self.player.screenshot_taken, self.screenshot_taken_emit),
             (self.player.video_dimensions_changed, self.set_video_dimensions),
@@ -316,6 +323,10 @@ class VideoDriverVLCHWSP(VideoDriverBase):
 
     def load_video(self, media_input: MediaInput):
         self.cmd_load_video.emit(media_input)
+
+    def playback_stats(self):
+        self.cmd_stats.emit()
+        return self._stats
 
     def snapshot(self):
         self.cmd_snapshot.emit()

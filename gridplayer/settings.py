@@ -34,6 +34,7 @@ from gridplayer.params.static import (
     AudioChannelMode,
     AudioTrackMode,
     Background,
+    BrowserMedia,
     CacheMode,
     ColorScheme,
     DeleteMode,
@@ -349,6 +350,9 @@ _default_settings = {
     "internal/hw_crop_border_offset": HWCropBorderOffset.AUTO,
     "internal/gl_line_fix": GLLineFix.AUTO,
     "streaming/hls_via_streamlink": True,
+    "streaming/auto_pressure": False,
+    "streaming/auto_max_height": 0,
+    "streaming/browser_media": BrowserMedia.AUTO,
     "streaming/resolver_priority": URLResolver.STREAMLINK,
     "streaming/resolver_patterns": ResolverPatterns([]),
     # empty means look in the usual places, which is most of them.

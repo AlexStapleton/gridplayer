@@ -17,9 +17,11 @@ from gridplayer.utils.list_progress import ReadingStopped, Throttled, reading_tx
 from gridplayer.utils.misc import is_url
 from gridplayer.utils.network_errors import log_failure
 from gridplayer.utils.off_thread import interface_first
+from gridplayer.utils.qt import translate
 from gridplayer.utils.strm import UnplayableLinkError, read_strm
 from gridplayer.utils.url_resolve.static import (
     BadURLException,
+    FeedUnavailable,
     NoResolverPlugin,
     PlaylistURLError,
     ResolvedList,
@@ -37,7 +39,7 @@ from gridplayer.utils.video_errors import (
 )
 
 if TYPE_CHECKING:
-    from gridplayer.utils.url_resolve.resolver_base import ResolverBase
+    from gridplayer.utils.url_resolve.resolver_base import URLResolverBase
 
 _log = logging.getLogger(__name__)
 
@@ -45,6 +47,7 @@ RESOLVER_NAMES = MappingProxyType(
     {
         URLResolver.STREAMLINK: "Streamlink",
         URLResolver.YT_DLP: "yt-dlp",
+        URLResolver.BROWSER: "Playwright",
     }
 )
 
@@ -52,7 +55,7 @@ RESOLVER_NAMES = MappingProxyType(
 # streamlink and yt-dlp take a good third of a second to import, so they
 # are left until a URL needs resolving, on the worker thread, instead of
 # holding up every startup whether it opens a URL or not
-def _resolver_map() -> dict[URLResolver, type["ResolverBase"]]:
+def _resolver_map() -> dict[URLResolver, type["URLResolverBase"]]:
     from gridplayer.utils.url_resolve.resolver_base import DirectResolver
     from gridplayer.utils.url_resolve.resolver_streamlink import StreamlinkResolver
     from gridplayer.utils.url_resolve.resolver_yt_dlp import YoutubeDLResolver
@@ -69,10 +72,11 @@ def resolve_url(
     headers: dict[str, str] | None = None,
     progress=None,
     on_resolver=None,
+    browser_feed: str = "",
 ) -> ResolvedVideo | None:
     """Resolve a page URL into playable streams, fetched with these headers
     on top of the settings. progress is told how many videos are read of a
-    list the URL turns out to be, as they are; see ResolverBase. on_resolver
+    list the URL turns out to be, as they are; see URLResolverBase. on_resolver
     is told the name of each resolver as it is tried, nothing for a link
     played as it is.
 
@@ -95,18 +99,25 @@ def resolve_url(
     failure = None
 
     for resolver_id, resolver in _pick_resolvers(url):
+        if browser_feed and resolver_id != URLResolver.BROWSER:
+            raise FeedUnavailable
         if on_resolver is not None:
             on_resolver(RESOLVER_NAMES.get(resolver_id, ""))
 
         _log.debug(f"Trying to resolve URL with {resolver.__name__}")
         try:
-            return resolver(url, headers=headers, progress=progress).resolve()
+            instance = resolver(url, headers=headers, progress=progress)
+            if browser_feed:
+                return instance.resolve(feed=browser_feed)
+            return instance.resolve()
         except ResolverFailed as e:
             # the first to take it for its own knows best why it failed
             failure = failure or e.__cause__
         except NoResolverPlugin:
             pass
 
+    if browser_feed:
+        raise FeedUnavailable
     if failure is not None:
         raise failure
 
@@ -142,7 +153,7 @@ class VideoURLResolverWorker(QObject):
         # still being read, is read no further than its next video
         self.stop = threading.Event()
 
-    def resolve(self, url, headers=None):
+    def resolve(self, url, headers=None, browser_feed=""):
         strm = None
 
         if is_strm_path(url):
@@ -172,6 +183,7 @@ class VideoURLResolverWorker(QObject):
                     headers=headers,
                     progress=progress,
                     on_resolver=self.resolving.emit,
+                    **({"browser_feed": browser_feed} if browser_feed else {}),
                 )
         except ReadingStopped:
             self._log.debug(f"Stopped reading the list behind {url}")
@@ -186,6 +198,16 @@ class VideoURLResolverWorker(QObject):
                 return self._unplayable(strm_error(error, strm))
 
             return self._list(url, e.info)
+        except FeedUnavailable:
+            return self._error(
+                ShownError(
+                    title=translate("Video Error", "Selected feed unavailable"),
+                    about=translate(
+                        "Video Error", "Choose Auto or another feed in Browser Feed."
+                    ),
+                    is_retryable=False,
+                )
+            )
         except BadURLException as e:
             self._log.error(e)
             return self._error(resolve_error(e, url))
@@ -240,7 +262,7 @@ class VideoURLResolver(QObject):
     reading = pyqtSignal(str)
     failed = pyqtSignal(object)
 
-    _resolve_url = pyqtSignal(str, object)
+    _resolve_url = pyqtSignal(str, object, str)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -295,12 +317,12 @@ class VideoURLResolver(QObject):
     def is_busy(self) -> bool:
         return self._is_busy
 
-    def resolve(self, url, headers=None):
+    def resolve(self, url, headers=None, browser_feed=""):
         if self._is_closed:
             return
 
         self._is_busy = True
-        self._resolve_url.emit(url, headers)
+        self._resolve_url.emit(url, headers, browser_feed)
 
     # results posted just before cleanup still arrive after it
     def _on_resolved(self, video: ResolvedVideo):
@@ -367,7 +389,7 @@ def _abandon(thread: QThread, worker: QObject) -> None:
         release()
 
 
-def _pick_resolvers(url) -> Iterator[tuple[URLResolver, type["ResolverBase"]]]:
+def _pick_resolvers(url) -> Iterator[tuple[URLResolver, type["URLResolverBase"]]]:
     """The resolvers that take the link, in the order to try them. Each is
     asked only once those before it could not read it: yt-dlp, asked first
     by many links at once, compiles all its sites' patterns for each of them
@@ -384,13 +406,28 @@ def _pick_resolvers(url) -> Iterator[tuple[URLResolver, type["ResolverBase"]]]:
 
 def _get_resolvers(
     url: str,
-) -> dict[URLResolver, type["ResolverBase"]]:
+) -> dict[URLResolver, type["URLResolverBase"]]:
     resolver_map = _resolver_map()
 
     priority_resolver: URLResolver = Settings().get("streaming/resolver_priority")
     patterns: ResolverPatterns = Settings().get("streaming/resolver_patterns")
 
-    url_resolver = patterns.get_resolver(url) or priority_resolver
+    if priority_resolver not in resolver_map:
+        priority_resolver = URLResolver.STREAMLINK
+
+    rule = patterns.get_resolver(url)
+    if rule == URLResolver.BROWSER:
+        # Only an explicit page rule may start a browser. On failure try
+        # the usual priority, including Direct if that was the preference.
+        from gridplayer.utils.url_resolve.resolver_browser import BrowserResolver
+
+        return {
+            URLResolver.BROWSER: BrowserResolver,
+            priority_resolver: resolver_map[priority_resolver],
+            **resolver_map,
+        }
+
+    url_resolver = rule or priority_resolver
 
     resolvers = {
         resolver_id: resolver

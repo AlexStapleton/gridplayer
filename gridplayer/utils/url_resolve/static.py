@@ -21,6 +21,10 @@ class BadURLException(Exception):
     """Exception for bad URLs"""
 
 
+class FeedUnavailable(BadURLException):
+    """The selected browser feed is no longer on the page."""
+
+
 class NoResolverPlugin(Exception):
     """Exception for no resolver plugin"""
 
@@ -70,3 +74,6 @@ class ResolvedVideo:
     details: ItemDetails | None = None
     # the subtitles the site has for it, none of them fetched yet
     subtitles: tuple[SiteSubtitle, ...] = ()
+    browser_source: str = ""
+    browser_feeds: tuple[tuple[str, str], ...] = ()
+    browser_feed: str = ""

@@ -18,6 +18,7 @@ from gridplayer.models.audio_selection import (
     AudioLanguage,
     AudioPreferred,
 )
+from gridplayer.models.playback_stats import QualityPressure
 from gridplayer.models.stream import (
     STANDING_QUALITIES,
     STREAM_QUALITY_AUTO,
@@ -27,6 +28,7 @@ from gridplayer.models.stream import (
     short_quality_name,
 )
 from gridplayer.params.static import MAX_RELOAD_MIN
+from gridplayer.settings import Settings
 from gridplayer.utils.qt import translate
 from gridplayer.utils.video_errors import ProxyFailure
 from gridplayer.vlc_player.static import MediaInput, StreamAudio
@@ -59,12 +61,20 @@ class StreamControl(VideoBlockPart):
 
         # what was loaded, as opposed to what was asked for
         self._quality_playing = None
+        self.browser_source = ""
+        self.browser_feeds = ()
+        self.browser_feed = ""
+        self.selected_feed = ""
+        self._feed_page = None
         self._audio_language_playing = None
 
         # whether what plays is opened by VLC's adaptive demuxer, the one
         # that turns seeks down; see SEEK_RETRIES in video_block
         self.is_adaptive = False
 
+        self._pressure = QualityPressure()
+        self._pressure_timer = QTimer(block)
+        self._pressure_timer.timeout.connect(self._sample_pressure)
         self._adapt_timer = QTimer(block)
         self._adapt_timer.setSingleShot(True)
         self._adapt_timer.timeout.connect(self._adapt)
@@ -77,6 +87,56 @@ class StreamControl(VideoBlockPart):
         afresh, or let go of."""
 
         self._adapt_timer.stop()
+        self._pressure_timer.stop()
+
+    def show_statistics(self):
+        from gridplayer.dialogs.playback_stats import PlaybackDialog
+
+        dialog = self._block.findChild(PlaybackDialog)
+        if dialog is None:
+            dialog = PlaybackDialog(self._block)
+        dialog.show()
+        dialog.raise_()
+
+    def watch_pressure(self):
+        self._pressure_timer.stop()
+        block = self._block
+        if (
+            not Settings().get("streaming/auto_pressure")
+            or not block.video_params
+            or block.video_params.stream_quality != STREAM_QUALITY_AUTO
+            or not block.streams
+            or len(self.ladder.heights) < 2
+        ):
+            self._pressure = QualityPressure()
+            return
+        self._pressure.reset_samples()
+        self._pressure_timer.start(2000)
+
+    def _sample_pressure(self):
+        block = self._block
+        if (
+            block.is_closing
+            or not block.is_video_initialized
+            or block.is_error
+            or block.is_stopped
+            or block.video_params.is_paused
+            or block.sync.is_held
+            or block._is_state_change_in_progress
+            or self._adapt_timer.isActive()
+            or block.video_params.stream_quality != STREAM_QUALITY_AUTO
+        ):
+            self._pressure.reset_samples()
+            return
+        stats = block.video_driver.video_driver.playback_stats()
+        if self._pressure.update(
+            stats.dropped,
+            block.buffering.is_waiting,
+            self.ladder.heights,
+            self.ladder.height_of(self._quality_playing),
+        ):
+            block._log.info("Auto quality backoff height=%d", self._pressure.limit)
+            self._adapt()
 
     def proxy_failure(self) -> ProxyFailure | None:
         failures = [
@@ -107,6 +167,21 @@ class StreamControl(VideoBlockPart):
 
         return None
 
+    def feed_for(self, page):
+        if self._feed_page != page:
+            self._pressure = QualityPressure()
+            self._feed_page = page
+            self.selected_feed = ""
+            self.browser_feeds = ()
+            self.browser_feed = ""
+        return self.selected_feed
+
+    def switch_feed(self, key):
+        if key != self.selected_feed or self._block.is_error:
+            self._pressure = QualityPressure()
+            self.selected_feed = key
+            self._block.reload()
+
     def quality_detail(self) -> str:
         """The stream picked, of a link with several.
 
@@ -115,10 +190,12 @@ class StreamControl(VideoBlockPart):
         The Quality menu is left out for it on the same grounds.
         """
 
+        details = []
+        if self.browser_source:
+            details.append(f"Playwright · {self.browser_source}")
         if len(self._block.streams) > 1 and self._quality_playing:
-            return short_quality_name(self._quality_playing)
-
-        return ""
+            details.append(short_quality_name(self._quality_playing))
+        return " · ".join(details)
 
     @only_streamable
     def adapt_delay_dialog(self):
@@ -349,8 +426,9 @@ class StreamControl(VideoBlockPart):
 
         self._audio_language_playing = self.audio_language
 
+        limit = self.auto_height_limit if is_auto else 0
         if is_auto:
-            quality, stream = ladder.fit_to_height(self._pane_height_px)
+            quality, stream = ladder.fit_to_height(self.pane_height_px, limit)
         else:
             quality, stream = ladder.by_quality(wanted_quality)
 
@@ -366,9 +444,21 @@ class StreamControl(VideoBlockPart):
 
         stream = self._block.driver_class.stream_to_play(
             stream,
-            max_height=self._live_height_cap(is_auto),
+            max_height=self._live_height_cap(is_auto, limit),
             languages=self._languages_asked(),
         )
+
+        if self.browser_source:
+            self._block._log.info(
+                "Playwright %s: driver=%s transport=%s tile_height=%d auto=%s limit=%d renditions=%d",
+                self.browser_source,
+                self._block.driver_class.__name__,
+                stream.protocol,
+                self.pane_height_px,
+                is_auto,
+                limit,
+                len(ladder),
+            )
 
         stream_audio = None
 
@@ -414,7 +504,13 @@ class StreamControl(VideoBlockPart):
             )
         )
 
-    def _live_height_cap(self, is_auto: bool) -> int:
+    @property
+    def auto_height_limit(self) -> int:
+        fixed = max(0, Settings().get("streaming/auto_max_height"))
+        dynamic = self._pressure.limit
+        return min(fixed, dynamic) if fixed and dynamic else fixed or dynamic
+
+    def _live_height_cap(self, is_auto: bool, limit: int = 0) -> int:
         """How tall a picture to pick of a live manifest, which offers one rung
         for all its sizes: on Auto, the pane's, taken once as it loads; a pane not
         shown yet, which is 0 tall, a middling size rather than the tallest."""
@@ -422,7 +518,8 @@ class StreamControl(VideoBlockPart):
         if not is_auto:
             return 0
 
-        return self._pane_height_px or HIDDEN_PANE_HEIGHT_PX
+        height = self.pane_height_px or HIDDEN_PANE_HEIGHT_PX
+        return min(height, limit) if limit else height
 
     def _languages_asked(self) -> str:
         """The languages to pick the sound of a live manifest by, as typed in the
@@ -471,7 +568,7 @@ class StreamControl(VideoBlockPart):
         return max(self._block.video_params.quality_adapt_delay_sec, 1) * 1000
 
     @property
-    def _pane_height_px(self) -> int:
+    def pane_height_px(self) -> int:
         """How tall this pane is in the pixels a screen actually has.
 
         The widget measures itself in the logical pixels Qt scales, so on a
@@ -511,7 +608,9 @@ class StreamControl(VideoBlockPart):
             self._adapt_timer.start(self._adapt_delay_ms)
             return
 
-        quality, _ = self.ladder.fit_to_height(self._pane_height_px)
+        quality, _ = self.ladder.fit_to_height(
+            self.pane_height_px, self.auto_height_limit
+        )
 
         if quality == self._quality_playing:
             return
@@ -555,6 +654,8 @@ class StreamControl(VideoBlockPart):
         origin = StreamOrigin(
             url=str(self._block.video_params.uri),
             quality=quality,
+            browser_feed=self.selected_feed
+            or (self.browser_feed if len(self.browser_feeds) > 1 else ""),
             headers=HashableDict(self._block._item_headers) or None,
         )
 

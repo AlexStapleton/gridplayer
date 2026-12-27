@@ -556,6 +556,7 @@ class ResolverPatternsList(QtWidgets.QWidget):
         resolvers = {
             URLResolver.STREAMLINK: "Streamlink",
             URLResolver.YT_DLP: "yt-dlp",
+            URLResolver.BROWSER: "Playwright",
             URLResolver.DIRECT: translate("SettingsDialog", "Direct"),
         }
 

@@ -344,6 +344,7 @@ PAGES = (
                 translate("SettingsDialog", "Resolvers"),
                 "streaming/hls_via_streamlink",
                 "streaming/resolver_priority",
+                "streaming/browser_media",
             ),
             Section(
                 translate("SettingsDialog", "Resolver priority patterns"),
@@ -452,6 +453,8 @@ PAGES = (
                 Indented("player/mpv_direct_rendering"),
                 Indented("player/mpv_skip_frames"),
                 Indented("player/mpv_seek_precision"),
+                "streaming/auto_max_height",
+                "streaming/auto_pressure",
                 "player/display_server",
                 Slot("driver_notice", under_card=True),
             ),

@@ -1,7 +1,10 @@
 """The proxy renewing stream URLs that the service stopped honouring."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event
 from urllib.parse import parse_qsl, urlparse
 
 import pytest
@@ -35,6 +38,8 @@ class UpstreamHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.requested.append(self.path)
+        if hasattr(self.server, "agents"):
+            self.server.agents.append(self.headers.get("User-Agent"))
 
         status, body = self.server.replies.get(self.path, (404, b"missing"))
 
@@ -390,3 +395,107 @@ def test_a_renewed_audio_track_that_is_gone_falls_back_to_the_best_one():
     )
 
     assert _pick_stream(fresh_streams, served).url == "http://audio/high"
+
+
+def test_renewed_fragments_use_new_headers_on_retry_and_later_requests(upstream, proxy):
+    upstream.replies = {
+        "/old": (403, b"expired"),
+        "/new": (200, b"fresh"),
+    }
+    upstream.agents = []
+    fresh = replace(
+        _dash_stream(_upstream_url(upstream, "/new")),
+        session=StreamSessionOpts("test", HashableDict({"User-Agent": "renewed"})),
+    )
+    server = proxy(
+        lambda url, headers: ResolvedVideo("t", False, Streams({"best": fresh}))
+    )
+    url = server.add_stream(_dash_stream(_upstream_url(upstream, "/old")), fragment="0")
+    for _ in range(2):
+        assert requests.get(url, timeout=10).content == b"fresh"
+    assert upstream.agents[1:] == ["renewed", "renewed"]
+
+
+def test_same_page_with_distinct_request_headers_renews_separately(proxy):
+    def resolve(url, headers):
+        stream = _dash_stream(headers["Referer"])
+        return ResolvedVideo("t", False, Streams({"best": stream}))
+
+    server = proxy(resolve)
+    for referrer in ("https://one.example/", "https://two.example/"):
+        origin = StreamOrigin(
+            PAGE_URL, "best", headers=HashableDict({"Referer": referrer})
+        )
+        streams = server._refresh_source(origin)
+        assert streams["best"].fragments[0].url == referrer
+
+
+def test_overlapping_failures_share_one_renewal_and_leave_other_tiles_free(
+    upstream, proxy
+):
+    entered = Event()
+    release = Event()
+    calls = []
+    upstream.replies = {
+        "/expired": (403, b"expired"),
+        "/renewed": (200, b"recovered"),
+        "/healthy": (200, b"playing"),
+    }
+
+    def resolve(url, headers):
+        calls.append(url)
+        entered.set()
+        if not release.wait(10):
+            raise TimeoutError
+        return _resolver(upstream, "/renewed")(url)
+
+    server = proxy(resolve)
+
+    def tile(path, quality):
+        stream = _dash_stream(_upstream_url(upstream, path), quality=quality)
+        return server.add_stream(stream, fragment="0")
+
+    first = tile("/expired", "best")
+    second = tile("/expired", "worst")
+    healthy = tile("/healthy", "best")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            pending = [
+                pool.submit(requests.get, url, timeout=15) for url in (first, second)
+            ]
+            assert entered.wait(5)
+            assert requests.get(healthy, timeout=5).content == b"playing"
+        finally:
+            release.set()
+        assert [f.result().content for f in pending] == [b"recovered", b"recovered"]
+    assert calls == [PAGE_URL]
+
+
+def test_expired_renewals_are_released_and_failures_can_recover(proxy, mocker):
+    clock = mocker.patch("gridplayer.utils.stream_proxy.server.time")
+    clock.monotonic.return_value = 1.0
+    video = ResolvedVideo("t", False, Streams({"best": _dash_stream("new")}))
+    resolve = mocker.Mock(side_effect=[None, video, video])
+    server = proxy(resolve)
+    origin = StreamOrigin(PAGE_URL, "best")
+    assert server._refresh_source(origin) is None
+    assert server._refresh_source(origin) is None
+    resolve.assert_called_once()
+    clock.monotonic.return_value += 60
+    other = StreamOrigin("http://other.example/page", "best")
+    assert server._refresh_source(other) is video.streams
+    assert len(server._renewals) == 1
+    assert server._refresh_source(origin) is video.streams
+    assert resolve.call_count == 3
+
+
+def test_feeds_of_one_page_renew_separately(proxy):
+    def resolve(url, headers, browser_feed):
+        stream = _dash_stream("https://example.org/" + browser_feed)
+        return ResolvedVideo("t", False, Streams({"best": stream}))
+
+    server = proxy(resolve)
+    for feed in ("one", "two"):
+        origin = StreamOrigin(PAGE_URL, "best", browser_feed=feed)
+        streams = server._refresh_source(origin)
+        assert streams["best"].fragments[0].url.endswith(feed)
