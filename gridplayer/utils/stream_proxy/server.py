@@ -22,7 +22,11 @@ from gridplayer.utils.network_errors import log_failure
 from gridplayer.utils.stream_proxy.fragments import fragment_stream
 from gridplayer.utils.stream_proxy.segment import SegmentInfo, inspect_segment
 from gridplayer.utils.stream_proxy.session import StreamSession
-from gridplayer.utils.stream_proxy.wrappers import HTTPStreamProxy, StreamReader
+from gridplayer.utils.stream_proxy.wrappers import (
+    HLSProxyLive,
+    HTTPStreamProxy,
+    StreamReader,
+)
 from gridplayer.utils.video_errors import ProxyFailure, chain_txt
 
 # a signed URL that has run out answers like this, on every request, forever
@@ -785,7 +789,15 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
                         )
                     )
                 ):
-                    first = next(chunks)
+                    try:
+                        first = next(chunks)
+                    except StreamError:
+                        if isinstance(stream, HLSProxyLive):
+                            # Streamlink reports an expired manifest as an empty
+                            # reader. Preserve live EOF so the player can renew
+                            # the page without retrying that same stale URL.
+                            self._safe_relay_response(response, iter(()))
+                        raise
                     sample = inspect_segment(
                         response.headers,
                         first,

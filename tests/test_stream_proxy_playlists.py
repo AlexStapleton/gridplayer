@@ -978,3 +978,19 @@ def test_sample_uses_bytes_not_labels(body, detected, reject):
         assert headers["Content-Type"] == "application/mp4"
     else:
         assert headers["Content-Type"].startswith("image/gif")
+
+
+def test_empty_live_reader_signals_eof_without_retrying_stale_url(serving, mocker):
+    from io import BytesIO
+
+    from gridplayer.utils.stream_proxy.wrappers import HLSProxyLive
+
+    opened = mocker.patch.object(HLSProxyLive, "open", side_effect=BytesIO)
+    proxy = serving(StreamProxyServer(("127.0.0.1", 0), ProxyRequestHandler))
+    url = proxy.add_stream(
+        Stream(url="https://example.org/live.m3u8", protocol="hls", session=SESSION)
+    )
+    response = requests.get(url, timeout=5)
+    assert response.status_code == 200
+    assert response.content == b""
+    opened.assert_called_once()
