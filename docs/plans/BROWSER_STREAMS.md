@@ -2,17 +2,88 @@
 
 The fork keeps GridPlayer's existing URL resolution, streaming proxy and playback architecture. Browser support is optional. This plan tracks implementation and local verification separately from the two Windows hardware checks.
 
-## Progress
+## Current status
 
-| Phase | Workspace status | Scope |
+**Build 2 passed local playback checks. Windows packaging is pending.** Both software players stopped on simulated GIF segments, then played real video carrying the same image label. The reported page still needs a Windows retest. Discovery alone cannot establish that it serves a playable feed.
+
+### Test Build 2 on Windows 11
+
+1. Extract the new portable ZIP into a fresh folder. Open GridPlayer.exe with Edge installed. The portable app needs no uv or Python installation.
+2. Open an authorized page. Right-click the tile and choose **Retry With → Playwright** for a single attempt. To save a rule, use **Always try Playwright first for** and check the host shown. Remove that rule under Settings → Link Resolution when done.
+3. On a failed or playing tile, open **Playback Statistics → Copy report**. Record the ZIP name, player and whether **Use Streamlink for HLS streams when possible** was on. Repeat with that switch changed. Leave the decoder setting unchanged.
+4. Share the JSON report. It omits page addresses, raw errors, headers, cookies and environment variables. Full debug logs may include private information.
+
+Build numbers here describe project milestones. The first Windows package reports version `0.7.0`. The baseline is [commit c0865e4e](https://github.com/AlexStapleton/gridplayer/commit/c0865e4e4db936dd406b44d6cfa5d6f37591e525) on `windows-browser-test`. The changes have not been merged into `master`.
+
+## Progress log
+
+Use this file as the shared tracker. After each change or test, update **Current status**, check off verified work in the milestone checklist and add a row below. Include the date, evidence, decision and next action. Keep unresolved findings open until a repeat test confirms the fix.
+
+| Date | Milestone | Evidence and decision | Next action |
+| --- | --- | --- | --- |
+| 2026-12-27 | Build 1 · Windows package | [Run 52052369997](https://github.com/AlexStapleton/gridplayer/actions/runs/52052369997) passed the driver and native playback checks. Keep `c0865e4e` as the baseline. | Check browser discovery on the T490. |
+| 2026-12-27 | Build 1 · T490 test | The corrected rule enabled discovery. Live playback stalled on one path and showed GIF static on the other. Keep decoder settings unchanged during diagnosis. | Compare the two HLS paths with controlled media. |
+| 2026-12-27 | Build 2 · Planning | Six tasks defined, none started. The source of the unexpected image data remains open. | Start with the first item in [the Build 2 checklist](#build-2--next-work-in-order) when implementation is approved. |
+| 2026-12-27 | Build 2 · Local playback | [Controlled scenario](../../tests/real_app/browser_segments.py) passed on Linux with VLC and MPV software decoding. Both live transports rejected GIF and played delayed MPEG-TS labeled image/gif. Silent fMP4 VOD played through the playlist proxy. | Verify the Windows ZIP and repeat on the T490. |
+
+## Build 1 — implemented and tested
+
+| Area | Implemented | Evidence and limits |
 | --- | --- | --- |
-| 1. Browser discovery | Implemented | Opt-in URL rules, isolated Playwright sessions and handoff to existing resolvers, proxy and MPV/VLC. |
-| 2. Selection and diagnostics | Implemented | Feed and protocol selection, fallback, loading status and live statistics. |
-| 3. Hardware tuning | Ready for Windows measurements | Per-computer Auto ceiling, built-in hardware decoders and a reproducible HLS grid benchmark. |
-| 4. Live recovery and resource management | Implemented | Concurrent renewal, cancellation, repeated opens and optional quality reduction. |
-| 5. Windows distribution | Ready for a native build | Separate opt-in x64 package target. Installer and portable app still need testing on Windows. |
+| Discovery | Optional Playwright rules, isolated browser contexts, cancellation and one concurrent browser | The T490 discovered one HLS candidate. A preferred format alone does not enable discovery. |
+| Native playback | Existing Streamlink, yt-dlp and Direct resolvers, `ResolvedVideo`, proxy and MPV/VLC | Local HLS, DASH and MP4 scenarios passed on both software players. Compatibility with the reported live source remains unresolved. |
+| Selection and diagnostics | Browser Feed, format preference, loading status and Playback Statistics | Feed switching, reload and frame counters passed locally. A failed load can still obscure the original resolver error. |
+| Resource management | Tile-sized Auto selection, per-machine ceiling and optional pressure control | Simulated pressure drove real quality changes. Neither Windows machine has a measured performance profile. |
+| Live recovery | Shared renewal, refreshed headers, cancellation and retry handling | Forced expiry and repeated teardown passed locally. Startup can still stall for two minutes. |
+| Distribution | Portable Windows x64 ZIP with Playwright driver, MPV and VLC, using installed Edge by default | [GitHub Actions run 52052369997](https://github.com/AlexStapleton/gridplayer/actions/runs/52052369997) checked the driver version, played the bundled clip with both players and uploaded the ZIP. The T490 ran the portable build. Installer validation remains open. |
 
-## Implementation decisions
+## T490 incident — what the logs establish
+
+| Attempt | Observed result | Implication |
+| --- | --- | --- |
+| Before the rule was corrected | The saved host rule selected Streamlink. Eight attempts tried yt-dlp and Direct without invoking Playwright. | Choosing Playwright for the host enabled discovery. There is no confirmed settings persistence bug. |
+| Streamlink live reader enabled | Playwright found one candidate. The playlist and segment requests returned HTTP 200. MPV stayed in Opening for about 120 seconds before retrying. | A successful HTTP response alone cannot establish that a segment is playable. |
+| Streamlink live reader disabled | The playlist proxy delivered responses marked `image/gif`. MPV selected GIF at 512 × 8277, logged invalid image heights, exposed no audio track and buffered repeatedly. The tile showed static. | MPV decoded image data. The logs do not show whether the responses also contain usable standard video. |
+
+**Open questions** include whether the browser plays the same page with sound, whether the proxy changes any relevant bytes or metadata, and whether this source requires browser-specific processing. The logs do not implicate the UHD 620. Keep the current decoder settings during diagnosis. Do not assume that changing a MIME type or file extension will fix playback.
+
+## Build 2 — next work in order
+
+- [x] **Reproduce both paths.** Use generated local HLS fixtures with valid MPEG-TS and fragmented MP4, mislabeled standard video, GIF data, HTML, corrupt segments and delayed responses. Compare the upstream response, the proxy output and the decoder selected by MPV or VLC. Record content type, size, format and timing without retaining private URLs or payloads.
+- [x] **Validate media in the existing proxy.** Inspect a bounded sample without consuming bytes needed by the player or duplicating downloads. Distinguish playlists, initialization segments, video, audio and unexpected images. Only correct metadata when the underlying format is verified. Preserve normal GIF viewing, audio-only playback and valid streams without audio.
+- [x] **Explain failures and bound retries.** Show the failed stage and preserve the first meaningful cause through fallback. Stop retrying a confirmed incompatible candidate. For transient failures, retain cancellation and recovery. Test slow valid streams before changing defaults.
+- [x] **Extend Playback Statistics.** Make diagnostics accessible on failed tiles. Include resolver order, candidate count, transport, response type, detected format, decoder, tracks, buffer and retry reason. Add copy/save with redaction tests for signed URLs, headers, cookies, tokens and environment data.
+- [x] **Simplify resolver choice.** Add per-tile retry with Playwright, Streamlink, yt-dlp or Direct, plus an explicit option to remember a trusted host. Show which rule matched. Evaluate a Playwright priority choice and trusted-source fallback while keeping browser use opt-in.
+- [ ] **Verify the portable build.** Add a packaged discovery test against a local JavaScript page in addition to the existing driver and playback checks. Give each ZIP a distinct build identifier. Test with browser support disabled as well.
+
+### Build 2 findings and limits
+
+- Before validation both proxy routes forwarded test GIF data with HTTP 200. The proxy now inspects up to 512 bytes from the existing first read. It returns 415 for recognized image, HTML or nested playlist signatures. A manual reload starts fresh. It never searches inside an image for hidden media.
+- The playlist proxy checks each media response beginning at offset zero and skips keys and initialization maps. Streamlink exposes a combined byte stream, so only its opening bytes are checked. Its response type is synthetic and the upstream size is unavailable. Initial read time includes opening the stream. Later changes inside a combined stream remain an open limitation.
+- The controlled test injected a 150 ms segment delay. It verified moving pictures and the report on each player. HTML, audio signatures and unknown bytes have unit coverage. Unknown bytes pass through to native playback. No global timeout or decoder changes were needed.
+- One-time retries bypass priority rules for the request. Renewal keeps that resolver. Saved host rules use the existing priority list. Keep Playwright out of global defaults to avoid launching a browser on unrelated links. The rule number in the report uses the first row as 1.
+- The package workflow runs the standard self-check and then a second check with JavaScript discovery enabled. Each ZIP includes the run ID, attempt and short commit ID.
+
+### Build 2 acceptance criteria
+
+1. Valid local HLS plays with both players through both HLS paths. Existing DASH, MP4, local files, playlists and browser-free behavior continue to pass.
+2. A confirmed image or HTML response in a video segment produces a specific error without prolonged static or repeated requests for the same incompatible media. Unknown formats are reported honestly.
+3. A user can see which resolver ran, why fallback happened and what the player received, then export a sanitized report. A one-time retry leaves saved rules unchanged.
+4. Closing a tile cancels pending work. Other tiles continue playing. Repeat the T490 test with an authorized source and record whether playback succeeds or a clear compatibility error appears.
+
+Provisional timing experiments use 10 seconds for browser launch, 15 for discovery, 5 for validation, 15 for first frame and 10 for a stall. Compare up to three transient retries after 2, 5 and 10 seconds against the existing behavior. These are test values only.
+
+## Later milestones
+
+| Milestone | Planned work | Completion check |
+| --- | --- | --- |
+| Build 3 — stream selection and live reliability | Rank compatible candidates, distinguish previews and variants, expand the feed picker, compare Streamlink, playlist proxy and native HLS where supported. Handle expiry, discontinuities and audio synchronization. | Automatic selection can recover to a compatible candidate. Explicit selections never silently change. Verify recovery with other tiles playing. |
+| Build 4 — hardware profiles | Benchmark both Windows 11 machines. Tune Auto ceilings, pressure thresholds and browser concurrency from measurements. Keep one browser by default until data supports changing it. | Record actual hardware decoding, CPU, GPU Video Decode, memory, frame loss, stalls and startup time at 1, 4, 9 and 16 tiles. |
+| Build 5 — stability and distribution | Run longer lifecycle and recovery tests, refine the settings and diagnostics UI, and verify portable and installer packages with and without Playwright. | Document measured limits, regressions, remaining compatibility gaps and a repeatable Windows release checklist. |
+
+Keep discovery limited to authorized media. Preserve the existing architecture, browser isolation and normal resolver defaults. No persistent browser rendering, DRM handling or access-control bypass is planned.
+
+## Build 1 implementation details
 
 1. **Discovery.** Only a matching Playwright rule can launch a browser. YouTube retains its existing handling. One browser runs at a time per app process. Each lookup uses a fresh context with no saved login. Launch and observation each have a 12-second timeout. Observe successful media responses for another 600 ms after the first candidate, within the observation deadline. Keep up to 16 candidates and try up to three automatically. Close Chromium before handing off to the player.
 2. **Handoff.** HLS goes to Streamlink with yt-dlp as a fallback, DASH to yt-dlp and MP4/WebM to Direct through the proxy. Preserve the original page and return a `ResolvedVideo`. Only the media request's user agent, referrer and origin carry over from the browser. No DRM handling or interactive login. Ordinary resolver order remains available when automatic discovery fails.
@@ -20,7 +91,7 @@ The fork keeps GridPlayer's existing URL resolution, streaming proxy and playbac
 4. **Diagnostics.** Playback Statistics reads available counters asynchronously. MPV reports the hardware decoder, dropped frames and cached seconds. VLC reports lost pictures. The panel labels missing values as unavailable. The existing decoder and output settings remain in charge of hardware acceleration.
 5. **Auto quality.** Fit the available sizes to physical tile height, respecting the local maximum when possible. If every rendition is too large, use the smallest. The optional pressure control samples every two seconds. Three consecutive samples with buffering or at least four lost frames per interval lower the limit by one size. Fifteen quiet samples restore one step. Manual quality, Best and audio-only bypass it. Both the ceiling and pressure control default to off.
 
-## Phase 4 recovery results
+## Build 1 live recovery results
 
 Two live HLS manifests expired together while a local video played in a third tile. Each page was discovered once initially and once again after expiry. Both live pictures moved again, the local video advanced and closing a fourth tile disconnected a stalled browser request. Times below are individual Linux software playback runs from forced expiry to observed motion on both tiles. They include buffered playback and local browser startup.
 
@@ -110,11 +181,11 @@ done
 
 The standard unit suite uses `uv run --locked --extra browser pytest -q`. The optional live player checks above are separate. Keep all testing local or use sources you have permission to play. Commits, pushes and publication require explicit approval.
 
-## Final cloud verification
+## Build 1 cloud verification
 
 The default suite with the browser extra finished in 20 minutes 27 seconds with 11,390 passes, 62 skips, 150 deselected real-app scenarios and no failures. Nine Python multiprocessing fork deprecation warnings came from the process crash tests. A focused run after the last adjustments passed 125 tests, including the additional feed selection and pressure checks. The separate browser-free run passed 80 tests. The select real-app runs are described above.
 
-Ruff lint and formatting, Markdown lint, lock consistency and Git whitespace checks passed. The Python wheel built and its metadata limits Playwright to the browser extra. Both Windows recipes passed dry runs and the build scripts passed syntax checks. The Windows package, Edge launch from the packaged app and GPU performance remain unverified on this Linux host.
+Ruff lint and formatting, Markdown lint, lock consistency and Git whitespace checks passed. The Python wheel built and its metadata limits Playwright to the browser extra. Both Windows recipes passed dry runs and the build scripts passed syntax checks. The separate Windows CI and T490 results are recorded above. The Linux suite cannot measure either target GPU.
 
 ## Download the Windows test ZIP
 
