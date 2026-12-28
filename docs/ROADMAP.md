@@ -4,7 +4,7 @@
 
 - [x] Move the fork's development branch to [main](https://github.com/AlexStapleton/gridplayer/tree/main), update Windows builds and keep `master` aligned with upstream.
 - [x] Verify and close PRs 1–5 as superseded by the 0.10.1 integration.
-- [ ] Set the fork's default branch to `main` and confirm the repository home page shows the enhanced README.
+- [x] Confirm GitHub defaults to `main`, serves the enhanced README and [builds the Windows package](https://github.com/AlexStapleton/gridplayer/actions/runs/52341553982) without publishing a release.
 - [ ] Check Streamlink session retention on redirects and repeat extended browser and direct playback runs. Record private memory, decoder buffers, handles and retained objects separately.
 - [ ] Recheck dual 1440p startup and seeking on the Ryzen desktop, then compare the hardware benchmark on both Windows 11 machines.
 - [ ] Use measured dropped frames and decoder usage to tune Auto quality. Preserve explicit stream choices.
