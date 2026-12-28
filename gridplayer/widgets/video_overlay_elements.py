@@ -776,6 +776,11 @@ class OverlayShortLabel(OverlayWidget):
 
     @text.setter
     def text(self, text):
+        # told several times a second, mostly the same: over a hardware video
+        # each paint sends the whole window again
+        if text == self._text:
+            return
+
         first_update = self._text == ""
 
         self._text = text
@@ -1527,9 +1532,8 @@ class OverlayProgressBar(OverlayBar):
         self._marks = ()
         self.progress_select_x = None
 
-        # the video's length in ms, which the marks are placed against;
-        # kept up to date along with the position, and repainted with it
-        self.length = 0
+        # the video's length in ms, which the marks are placed against
+        self._length = 0
 
     def moveEvent(self, event):
         super().moveEvent(event)
@@ -1622,7 +1626,7 @@ class OverlayProgressBar(OverlayBar):
         """What is played from the left, and under the mouse up to it."""
 
         height = self.height()
-        played = math.ceil(self.width() * self.position)
+        played = self._played_px()
 
         if not is_hovered:
             return [(QRect(0, 0, played, height), self.color_progress)]
@@ -1792,8 +1796,26 @@ class OverlayProgressBar(OverlayBar):
 
     @position.setter
     def position(self, position):
+        # told several times a second: painted again only once it reaches
+        # another pixel, as the thin line is, see OverlayTraceLine.set_fraction
+        was_px = self._played_px()
         self._position = position
-        self.update()
+
+        if self._played_px() != was_px:
+            self.update()
+
+    def _played_px(self) -> int:
+        return math.ceil(self.width() * self._position)
+
+    @property
+    def length(self):
+        return self._length
+
+    @length.setter
+    def length(self, length):
+        if length != self._length:
+            self._length = length
+            self.update()
 
     @property
     def marks(self):

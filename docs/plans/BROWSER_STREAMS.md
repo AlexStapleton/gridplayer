@@ -4,7 +4,7 @@ The fork keeps GridPlayer's existing URL resolution, streaming proxy and playbac
 
 ## Current status
 
-**[Download GridPlayer 0.10.0 for Windows x64](https://github.com/AlexStapleton/gridplayer/releases/download/v0.10.0-windows/GridPlayer-0.10.0-win64-browser-portable.zip)**. See the [program audit](PROGRAM_AUDIT.md) for playback fixes, measurements and outstanding Windows tests.
+**[Download GridPlayer 0.10.1 for Windows x64](https://github.com/AlexStapleton/gridplayer/releases/download/v0.10.1-windows/GridPlayer-0.10.1-win64-browser-portable.zip)**. See the [PR integration tracker](PR_INTEGRATION.md) for playback fixes, measurements and outstanding Windows tests.
 
 **0.10.0 changes** include [reload cleanup](#reload-memory-checks) and [Windows memory counters](#run-the-portable-benchmark). [YouTube startup recovery](YOUTUBE_1440P.md#implementation-order) now isolates renewals by lookup and tries a second encoding at the same height. The original Windows refusal remains unexplained. See the [local test results](YOUTUBE_1440P.md#local-results-after-same-height-recovery).
 
@@ -375,7 +375,7 @@ Ruff lint and formatting, Markdown lint, lock consistency and Git whitespace che
 
 ## Download the Windows test ZIP
 
-[Download the 0.10.0 portable ZIP](https://github.com/AlexStapleton/gridplayer/releases/download/v0.10.0-windows/GridPlayer-0.10.0-win64-browser-portable.zip) or [view the release and SHA-256 checksum](https://github.com/AlexStapleton/gridplayer/releases/tag/v0.10.0-windows). Extract the entire folder and start GridPlayer.exe. Keep portable_data in place.
+[Download the 0.10.1 portable ZIP](https://github.com/AlexStapleton/gridplayer/releases/download/v0.10.1-windows/GridPlayer-0.10.1-win64-browser-portable.zip) or [view the release and SHA-256 checksum](https://github.com/AlexStapleton/gridplayer/releases/tag/v0.10.1-windows). Extract the entire folder and start GridPlayer.exe. Keep portable_data in place.
 
 ### Build another test ZIP
 

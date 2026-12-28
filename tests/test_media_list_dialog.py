@@ -858,6 +858,38 @@ class TestStayingScrolled:
 
         return dialog
 
+    def _learn(self, dialog, registry, place, **changes):
+        """What a cell or a lookup says of one item, while the window is open."""
+
+        media_list = registry.get(dialog._list_id)
+        items = list(media_list.items)
+        items[place] = items[place].model_copy(update=changes)
+        registry.put(media_list.model_copy(update={"items": tuple(items)}))
+        QApplication.processEvents()
+
+    def test_after_ones_length_is_learned(self, dialog, registry):
+        """The list went back to the cell's item, each time."""
+
+        self._learn(dialog, registry, 5, duration_ms=61_000)
+
+        assert dialog._list.verticalScrollBar().value() == 2000
+
+    def test_a_name_being_typed_stays(self, dialog, registry):
+        row = self._picked_in_view(dialog)
+        index = dialog._model.index(row, Column.TITLE)
+        dialog._list.edit(index)
+        (editor,) = dialog._list.viewport().findChildren(QLineEdit)
+        editor.selectAll()
+        QTest.keyClicks(editor, "Half a na")
+
+        # of the very one, and of another
+        for place in (row, 5):
+            self._learn(dialog, registry, place, duration_ms=61_000)
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+        assert dialog._list.viewport().findChildren(QLineEdit) == [editor]
+        assert editor.text() == "Half a na"
+
     def _picked_in_view(self, dialog):
         view = dialog._list
         row = view.rowAt(view.viewport().height() // 2)

@@ -9,6 +9,15 @@ logger = logging.getLogger(__name__)
 INHIBIT_REASON = "Playing media."
 
 
+def let_screensaver_back() -> None:
+    """For an app going without its windows closed: Windows leaves the screen
+    saver off till the user logs off. What else is asked for, there and on
+    other systems, goes with the process."""
+
+    if env.IS_WINDOWS:
+        KeepAwake.let_screensaver_back()
+
+
 class KeepAwakeMode(Enum):
     # the system may sleep and the screen go off as they like
     NONE = auto()
@@ -37,8 +46,15 @@ if env.IS_WINDOWS:
     }
 
     class KeepAwake:
+        _is_screensaver_off = False
+
         def __init__(self):
             self.mode = KeepAwakeMode.NONE
+
+        @classmethod
+        def let_screensaver_back(cls):
+            if cls._is_screensaver_off:
+                cls._set_screensaver_active(True)
 
         def set_mode(self, mode: KeepAwakeMode):
             if mode == self.mode:
@@ -54,7 +70,10 @@ if env.IS_WINDOWS:
 
             self.mode = mode
 
-        def _set_screensaver_active(self, is_active):
+        @classmethod
+        def _set_screensaver_active(cls, is_active):
+            cls._is_screensaver_off = not is_active
+
             res = SystemParametersInfo(SPI_SETSCREENSAVEACTIVE, int(is_active), None, 0)
 
             if res != 1:

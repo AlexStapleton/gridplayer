@@ -1,5 +1,5 @@
 from multiprocessing import Semaphore
-from threading import Event
+from threading import Event, Lock
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QWidget
@@ -68,6 +68,10 @@ class PlayerProcessSingleVLCHW(VlcPlayerThreaded):
 
         self.win_id = init_data["win_id"]
         self.init_semaphore = init_data["init_semaphore"]
+        # taken by this player, to be given back once: loaded again, and let
+        # go of, it would let another in for each
+        self._is_loading_alone = False
+        self._loading_lock = Lock()
 
         self.start()
 
@@ -75,6 +79,7 @@ class PlayerProcessSingleVLCHW(VlcPlayerThreaded):
         # video loading is not thread safe on linux
         if env.IS_LINUX:
             self.init_semaphore.acquire()
+            self._is_loading_alone = True
             self._log.debug("Semaphore acquired")
 
         super().init_player()
@@ -86,17 +91,25 @@ class PlayerProcessSingleVLCHW(VlcPlayerThreaded):
         elif env.IS_MACOS:
             self._media_player.set_nsobject(self.win_id)
 
+    def _let_next_load(self):
+        # loaded, VLC says so from a thread of its own
+        with self._loading_lock:
+            if not self._is_loading_alone:
+                return
+
+            self._is_loading_alone = False
+
+        self.init_semaphore.release()
+        self._log.debug("Semaphore released")
+
     def notify_load_video_done(self, media_track: Media):
-        if env.IS_LINUX:
-            self.init_semaphore.release()
-            self._log.debug("Semaphore released")
+        self._let_next_load()
 
         super().notify_load_video_done(media_track)
 
     def cleanup(self):
         try:
-            if env.IS_LINUX:
-                self.init_semaphore.release()
+            self._let_next_load()
 
             super().cleanup()
         finally:

@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 
 from PyQt6.QtCore import pyqtSignal
@@ -7,6 +8,7 @@ from gridplayer.models.video import Video
 from gridplayer.models.video_uri import VideoURI
 from gridplayer.player.managers.base import ManagerBase
 from gridplayer.settings import Settings
+from gridplayer.utils.network_drive import FileLook
 from gridplayer.utils.qt import translate
 
 
@@ -14,6 +16,11 @@ class RecentListManager(ManagerBase):
     playlist_opened = pyqtSignal(Path)
 
     error = pyqtSignal(str)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+        self._file_look = FileLook(self)
 
     @property
     def commands(self):
@@ -65,7 +72,13 @@ class RecentListManager(ManagerBase):
         return menu
 
     def cmd_add_video(self, uri: VideoURI) -> None:
-        if isinstance(uri, Path) and not uri.exists():
+        if isinstance(uri, Path):
+            self._file_look.look(uri, Path.exists, partial(self._add_video, uri))
+        else:
+            self._add_video(uri, is_there=True)
+
+    def _add_video(self, uri: VideoURI, is_there: bool) -> None:
+        if not is_there:
             self.error.emit(
                 "{}\n\n{}".format(translate("Error", "File not found!"), uri)
             )
@@ -123,7 +136,10 @@ class RecentListManager(ManagerBase):
         return menu
 
     def cmd_open_recent_playlist(self, path) -> None:
-        self.playlist_opened.emit(path)
+        # whether it is there or not, for one to be told
+        self._file_look.look(
+            path, Path.is_file, lambda _is_there: self.playlist_opened.emit(path)
+        )
 
     def cmd_clear_recent_playlists(self) -> None:
         Settings().reset("recent_list_playlists")

@@ -3,11 +3,12 @@ from types import SimpleNamespace
 
 import pytest
 from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
-from PyQt6.QtGui import QDropEvent, QKeyEvent, QMouseEvent
+from PyQt6.QtGui import QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent
 from PyQt6.QtWidgets import QApplication, QDialog, QLineEdit, QWidget
 
 from gridplayer.models.media_list import ListSource, MediaList
 from gridplayer.params.static import DropAction, ListSourceKind
+from gridplayer.player.managers import drag_n_drop
 from gridplayer.player.managers.drag_n_drop import DragNDropManager
 from gridplayer.utils.drag_n_drop import drop_is_replace
 from gridplayer.utils.drop_zone import DropIndicator, DropZone
@@ -375,11 +376,79 @@ def _file_drag_event():
             formats=lambda: ["text/uri-list"],
         ),
         acceptProposedAction=lambda: None,
+        setDropAction=lambda _action: None,
+        accept=lambda: None,
         position=lambda: QPointF(1, 1),
         modifiers=lambda: Qt.KeyboardModifier.NoModifier,
         proposedAction=lambda: Qt.DropAction.CopyAction,
         possibleActions=lambda: Qt.DropAction.CopyAction,
     )
+
+
+_COPY = Qt.DropAction.CopyAction
+_MOVE = Qt.DropAction.MoveAction
+_LINK = Qt.DropAction.LinkAction
+_IGNORE = Qt.DropAction.IgnoreAction
+
+
+def _dragged_with_shift(mime_data, actions, is_drop):
+    """What Qt makes of a drag from Explorer with Shift held: to be moved."""
+
+    args = (
+        actions,
+        mime_data,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.ShiftModifier,
+    )
+
+    if is_drop:
+        return QDropEvent(QPointF(1, 1), *args)
+
+    return QDragMoveEvent(QPoint(1, 1), *args)
+
+
+def _file_mime():
+    data = QMimeData()
+    data.setUrls([QUrl("http://example.com/video.mp4")])
+    return data
+
+
+def _drag_over(manager, parent, event, is_drop):
+    if is_drop:
+        manager.dropEvent(event, parent)
+        QApplication.processEvents()
+    else:
+        manager.dragMoveEvent(event, parent)
+
+
+@pytest.mark.parametrize("is_drop", [False, True])
+@pytest.mark.parametrize(
+    ("offered", "is_windows", "taken"),
+    [
+        (_COPY | _MOVE | _LINK, True, _COPY),
+        (_MOVE | _LINK, True, _LINK),
+        (_MOVE, True, _IGNORE),
+        (_COPY | _MOVE, False, _COPY),
+        # GNOME's Files offers nothing else with Shift held, and moves nothing
+        (_MOVE, False, _MOVE),
+    ],
+)
+def test_a_file_dropped_is_never_moved(mocker, offered, is_windows, taken, is_drop):
+    """Explorer deletes what a drop says it has moved."""
+
+    manager, parent = _make_manager()
+    _patch_drop_settings(mocker)
+    mocker.patch.object(drag_n_drop.env, "IS_WINDOWS", is_windows)
+    mocker.patch.object(manager, "_finish_drop")
+    mime_data = _file_mime()
+    event = _dragged_with_shift(mime_data, offered, is_drop)
+
+    _drag_over(manager, parent, event, is_drop)
+
+    assert event.isAccepted()
+    assert event.dropAction() == taken
+    # still how Shift is told where the keys aren't
+    assert manager._drop_is_replace is True
 
 
 def test_drag_leave_ends_drag_ui_after_event_loop(mocker):

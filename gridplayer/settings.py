@@ -356,6 +356,8 @@ _default_settings = {
     "streaming/browser_media": BrowserMedia.AUTO,
     "streaming/resolver_priority": URLResolver.STREAMLINK,
     "streaming/resolver_patterns": ResolverPatterns([]),
+    # they are programs: see gridplayer.utils.streamlink_plugins
+    "streaming/streamlink_plugins": False,
     # empty means look in the usual places, which is most of them.
     # See gridplayer.utils.js_runtime for what those are and why
     "streaming/js_runtime_path": "",
@@ -733,8 +735,9 @@ class _Settings:
         keys = [
             key
             for key in self.settings.allKeys()
-            if key.startswith(prefix) and "/" not in key[len(prefix) :]
+            if key.startswith(prefix) and key[len(prefix) :].isdecimal()
         ]
+        keys.sort(key=lambda key: int(key[len(prefix) :]))
         return setting_type([self.settings.value(key) for key in keys])
 
     def _parse_named_tuple(self, setting_type, setting):

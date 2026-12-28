@@ -1,6 +1,6 @@
 from multiprocessing import Array, Lock, Value
 
-from PyQt6.QtCore import QTimer, pyqtSignal
+from PyQt6.QtCore import pyqtSignal
 
 from gridplayer.multiprocess.safe_shared_memory import SafeSharedMemory
 from gridplayer.params.static import PLAYER_ID_LENGTH
@@ -11,6 +11,7 @@ from gridplayer.vlc_player.player_base import software_decoding_options
 from gridplayer.vlc_player.player_base_threaded import VlcPlayerThreaded
 from gridplayer.vlc_player.rgb_buffer import FrameReader, holding
 from gridplayer.vlc_player.video_driver_base_threaded import VLCVideoDriverThreaded
+from gridplayer.widgets.shared_frame import PaintsSharedFrames, ShowsSharedFrames
 from gridplayer.widgets.video_frame_vlc_process import VideoFrameVLCProcess
 from gridplayer.widgets.video_surface_sw import PaintedVideoFrame
 
@@ -155,7 +156,7 @@ class PlayerProcessSingleVLCSW(VlcPlayerThreaded):
         super().notify_playback_status_changed(is_paused)
 
 
-class VideoDriverVLCSW(VLCVideoDriverThreaded):
+class VideoDriverVLCSW(ShowsSharedFrames, VLCVideoDriverThreaded):
     set_dummy_frame_sig = pyqtSignal()
     image_ready_sig = pyqtSignal()
 
@@ -200,8 +201,6 @@ class VideoDriverVLCSW(VLCVideoDriverThreaded):
         self._image_dest.present_black(self._width, self._height)
 
     def process_image(self):
-        # the frame is copied when it is about to be shown, so frames that
-        # come faster than the window shows them are never copied at all
         if self._shared_memory is None or not self._width or not self._height:
             return
 
@@ -209,29 +208,6 @@ class VideoDriverVLCSW(VLCVideoDriverThreaded):
 
     def image_ready(self):
         self._schedule_show()
-
-    def _schedule_show(self):
-        if self._show_scheduled:
-            return
-        self._show_scheduled = True
-        QTimer.singleShot(0, self._show_frame)
-
-    def _show_frame(self):
-        self._show_scheduled = False
-
-        # the pipe thread can move these on while we copy
-        shared_memory, width, height = self._shared_memory, self._width, self._height
-        if shared_memory is None or not width or not height:
-            return
-
-        try:
-            frame = self._frame_reader.read(shared_memory, width, height)
-        except (AttributeError, RuntimeError):
-            self._log.warning("Shared memory is cleared already")
-            return
-
-        if frame is not None:
-            self._image_dest.present_rgb32(frame, width, height)
 
     def cleanup_start(self):
         self._show_scheduled = False
@@ -253,7 +229,7 @@ class VideoDriverVLCSW(VLCVideoDriverThreaded):
         self.player.cleanup()
 
 
-class VideoFrameVLCSW(PaintedVideoFrame, VideoFrameVLCProcess):
+class VideoFrameVLCSW(PaintsSharedFrames, PaintedVideoFrame, VideoFrameVLCProcess):
     def driver_setup(self, vlc_options) -> VideoDriverVLCSW:
         return VideoDriverVLCSW(
             image_dest=self.video_surface,

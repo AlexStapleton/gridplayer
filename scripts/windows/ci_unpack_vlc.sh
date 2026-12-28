@@ -9,7 +9,7 @@ set -e
 . "scripts/windows/vlc_pins.sh"
 
 mkdir -p build/vlc
-curl -fsSL -o "build/$VLC_ARCHIVE" "$VLC_URL"
+curl -fsSL --retry 5 --retry-all-errors -o "build/$VLC_ARCHIVE" "$VLC_URL"
 echo "$VLC_SHA256 *build/$VLC_ARCHIVE" | sha256sum -c -
 # Windows' own tar, which reads zip: the arm64 image's Git Bash has no
 # unzip (2026-12-12)

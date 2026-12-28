@@ -12,7 +12,9 @@ from gridplayer.params.static import (
 from gridplayer.settings import Settings
 from gridplayer.utils.glibc_malloc import give_back_freed_memory
 from gridplayer.utils.qt import MILLISECONDS, QABC, qt_connect
+from gridplayer.utils.video_errors import vlc_start_failed_txt
 from gridplayer.vlc_player.image_decoder import ImageDecoder
+from gridplayer.vlc_player.in_process import StartsInProcess
 from gridplayer.vlc_player.instance import InstanceVLC
 from gridplayer.vlc_player.player_base import (
     VlcPlayerBase,
@@ -20,12 +22,15 @@ from gridplayer.vlc_player.player_base import (
 )
 from gridplayer.vlc_player.rgb_buffer import FrameReader, InProcessRgbBuffer
 from gridplayer.vlc_player.static import Media, MediaInput
+from gridplayer.widgets.shared_frame import PaintsSharedFrames, ShowsSharedFrames
 from gridplayer.widgets.video_driver_base import VideoDriverBase
 from gridplayer.widgets.video_frame_base import VideoFrameBase
 from gridplayer.widgets.video_surface_sw import PaintedVideoFrame
 
 
-class PlayerProcessSingleVLCSWSP(QThread, VlcPlayerBase, metaclass=QABC):
+class PlayerProcessSingleVLCSWSP(
+    StartsInProcess, QThread, VlcPlayerBase, metaclass=QABC
+):
     playback_status_changed = pyqtSignal(bool)
     time_changed = pyqtSignal(MILLISECONDS)
     error_signal = pyqtSignal(str, tuple)
@@ -125,19 +130,8 @@ class PlayerProcessSingleVLCSWSP(QThread, VlcPlayerBase, metaclass=QABC):
         self._time_checks.emit()
 
     def run(self):
-        options = [*self.vlc_options, "--vout=vdummy"]
-        self._instance = InstanceVLC(0, options)
-
-        self._instance.set_log_level_vlc(Settings().get("logging/log_level_vlc"))
-        self._instance.init_instance()
-
-        self.instance = self._instance.vlc_instance
-
-        self.init_player()
-
-        self._log.debug("Player initialized")
-
-        self._instance_ready_event.set()
+        if not self._is_started(self._start_vlc):
+            return
 
         # until cleanup() quits it
         self.exec()
@@ -158,6 +152,19 @@ class PlayerProcessSingleVLCSWSP(QThread, VlcPlayerBase, metaclass=QABC):
         give_back_freed_memory()
 
         self._log.debug("Terminating player thread")
+
+    def _start_vlc(self):
+        options = [*self.vlc_options, "--vout=vdummy"]
+        self._instance = InstanceVLC(0, options)
+
+        self._instance.set_log_level_vlc(Settings().get("logging/log_level_vlc"))
+        self._instance.init_instance()
+
+        self.instance = self._instance.vlc_instance
+
+        self.init_player()
+
+        self._log.debug("Player initialized")
 
     def init_player(self):
         super().init_player()
@@ -277,7 +284,7 @@ class PlayerProcessSingleVLCSWSP(QThread, VlcPlayerBase, metaclass=QABC):
         self._instance_ready_event.wait()
 
 
-class VideoDriverVLCSWSP(VideoDriverBase):
+class VideoDriverVLCSWSP(ShowsSharedFrames, VideoDriverBase):
     cmd_load_video = pyqtSignal(MediaInput)
     cmd_stats = pyqtSignal()
     cmd_snapshot = pyqtSignal()
@@ -314,7 +321,6 @@ class VideoDriverVLCSWSP(VideoDriverBase):
 
         self._image_dest = image_dest
         self._frame_reader = FrameReader()
-        self._show_scheduled = False
 
         self._shared_memory = InProcessRgbBuffer()
         self._shared_memory_closing = None
@@ -395,11 +401,18 @@ class VideoDriverVLCSWSP(VideoDriverBase):
             shared.close()
 
     def load_video(self, media_input: MediaInput):
+        if self.player.is_start_failed:
+            QTimer.singleShot(0, self._tell_start_failed)
+            return
+
         self.cmd_load_video.emit(media_input)
 
     def playback_stats(self):
         self.cmd_stats.emit()
         return self._stats
+
+    def _tell_start_failed(self):
+        self.error.emit(vlc_start_failed_txt(), ())
 
     def snapshot(self):
         self.cmd_snapshot.emit()
@@ -483,37 +496,13 @@ class VideoDriverVLCSWSP(VideoDriverBase):
 
     @pyqtSlot()
     def process_image(self):
-        # the frame is copied when it is about to be shown, so frames that
-        # come faster than the window shows them are never copied at all
         if self._shared_memory is None or not self._width or not self._height:
             return
 
         self._schedule_show()
 
-    def _schedule_show(self):
-        if self._show_scheduled:
-            return
-        self._show_scheduled = True
-        QTimer.singleShot(0, self._show_frame)
 
-    def _show_frame(self):
-        self._show_scheduled = False
-
-        shared_memory, width, height = self._shared_memory, self._width, self._height
-        if shared_memory is None or not width or not height:
-            return
-
-        try:
-            frame = self._frame_reader.read(shared_memory, width, height)
-        except (AttributeError, RuntimeError):
-            self._log.warning("Shared memory is cleared already")
-            return
-
-        if frame is not None:
-            self._image_dest.present_rgb32(frame, width, height)
-
-
-class VideoFrameVLCSWSP(PaintedVideoFrame, VideoFrameBase):
+class VideoFrameVLCSWSP(PaintsSharedFrames, PaintedVideoFrame, VideoFrameBase):
     def driver_setup(self, vlc_options) -> VideoDriverVLCSWSP:
         return VideoDriverVLCSWSP(
             image_dest=self.video_surface,

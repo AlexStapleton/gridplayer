@@ -28,9 +28,21 @@ class ManagerBase(QObject):
 
         self._ctx = context
 
+        self._events: dict | None = None
+
+    @property
+    def events(self) -> dict:
+        """Its event_map, made once: a move of the mouse asks for it a dozen
+        times."""
+
+        if self._events is None:
+            self._events = self.event_map
+
+        return self._events
+
     def eventFilter(self, event_object, event) -> bool:
         try:
-            event_function = self.event_map.get(event.type())
+            event_function = self.events.get(event.type())
         except AttributeError:
             return False
 

@@ -771,6 +771,7 @@ class StreamControl(VideoBlockPart):
             )
 
         stream_audio = None
+        previous_urls = self._proxied_urls
 
         if stream.protocol == "direct":
             url = stream.url
@@ -779,6 +780,10 @@ class StreamControl(VideoBlockPart):
         else:
             stream = self._with_audio_language(stream)
             url, stream_audio = self._add_to_proxy(self._with_origin(stream, quality))
+
+        # Keep the previous registration until both new tracks are ready.
+        for previous in previous_urls:
+            self._block._ctx.commands.release_stream(previous)
 
         self._last_sample = None
         self.transport = stream.protocol

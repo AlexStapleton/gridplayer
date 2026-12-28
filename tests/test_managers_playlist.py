@@ -698,6 +698,21 @@ def test_load_playlist_file_accepts_empty_template(tmp_path, mocker):
     assert manager._saved_playlist_path == path
 
 
+def test_a_playlist_file_that_cannot_be_read_is_said(tmp_path, mocker):
+    manager, _parent = _make_manager()
+    mocker.patch.object(Playlist, "read", side_effect=PermissionError("denied"))
+    load = mocker.patch.object(manager, "load_playlist")
+
+    errors = []
+    manager.error.connect(errors.append)
+
+    manager.load_playlist_file(tmp_path / "mine.gpls")
+
+    assert len(errors) == 1
+    assert "mine.gpls" in errors[0]
+    load.assert_not_called()
+
+
 def test_load_playlist_file_accepts_header_only_empty_playlist(tmp_path, mocker):
     manager, _parent = _make_manager()
     mocker.patch.object(manager, "load_playlist", return_value=True)
@@ -1801,6 +1816,23 @@ class TestLastPlaylist:
 
         load.assert_not_called()
         assert errors == []
+
+    def test_one_not_there_today_is_kept_for_another_day(
+        self, manager, settings, tmp_path
+    ):
+        """Its drive not plugged in, it was forgotten as the player closed."""
+
+        gone = str(tmp_path / "gone.gpls")
+        settings["last_playlist"] = gone
+        manager.restore_last_playlist()
+
+        manager.remember_last_playlist()
+        assert settings["last_playlist"] == gone
+
+        # other videos were opened instead: those are the last
+        manager._ctx.video_blocks = [object()]
+        manager.remember_last_playlist()
+        assert settings["last_playlist"] == ""
 
     def test_restore_leaves_videos_opened_meanwhile(
         self, manager, mocker, last_playlist

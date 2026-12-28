@@ -19,6 +19,7 @@ from typing import NamedTuple
 from gridplayer.params.static import CacheMode
 from gridplayer.settings import Settings
 from gridplayer.utils.app_dir import get_app_cache_dir
+from gridplayer.utils.safe_write import put_in_place
 
 _log = logging.getLogger(__name__)
 
@@ -221,7 +222,7 @@ def write_whole(path: Path, data: bytes) -> None:
 
     try:
         part.write_bytes(data)
-        part.replace(path)
+        put_in_place(part, path)
     except OSError:
         with contextlib.suppress(OSError):
             part.unlink()

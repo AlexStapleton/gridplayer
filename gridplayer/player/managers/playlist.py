@@ -1,4 +1,5 @@
 import weakref
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from gridplayer.playlist_settings import (
 )
 from gridplayer.settings import Settings
 from gridplayer.utils.files import get_playlist_path
+from gridplayer.utils.network_drive import FileLook
 from gridplayer.utils.qt import is_modal_open, translate
 from gridplayer.version import __display_name__
 
@@ -89,6 +91,10 @@ class PlaylistManager(ManagerBase):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
+        self._file_look = FileLook(self)
+        # the last playlist looked for, and not there so far
+        self._is_last_not_opened = False
+
         self._ctx.is_shuffle_on_load = Settings().get("playlist/shuffle_on_load")
 
         self._saved_playlist_path: Path | None = None
@@ -125,6 +131,7 @@ class PlaylistManager(ManagerBase):
             "force_close_playlist": self.cmd_force_close_playlist,
             "check_playlist_save": self.check_playlist_save,
             "is_playlist_changed": self._is_playlist_changed,
+            "playlist_state": self._playlist_state,
             "is_playlist_saved": lambda: self._saved_playlist_path is not None,
             "saved_playlist_path": lambda: self._saved_playlist_path,
             "is_shuffle_on_load": lambda: self._ctx.is_shuffle_on_load,
@@ -142,6 +149,10 @@ class PlaylistManager(ManagerBase):
         """
 
         path = self._saved_playlist_path
+
+        if path is None and not self._ctx.video_blocks and self._is_last_not_opened:
+            # its drive isn't there today, or not found yet: for another day
+            return
 
         if path is None or not Settings().get("player/reopen_last_playlist"):
             Settings().set("last_playlist", "")
@@ -172,10 +183,20 @@ class PlaylistManager(ManagerBase):
 
         path = Path(last_playlist)
 
+        self._is_last_not_opened = True
+        self._file_look.look(path, Path.is_file, partial(self._restore, path))
+
+    def _restore(self, path: Path, is_there: bool) -> None:
         # a drive that isn't there today is no reason for an error on start
-        if not path.is_file():
+        if not is_there:
             self._log.info(f"Last playlist not found: {path}")
             return
+
+        # opened while it was looked for
+        if self._saved_playlist_path is not None or self._ctx.video_blocks:
+            return
+
+        self._is_last_not_opened = False
 
         Settings().set("last_playlist", "")
         Settings().sync()
@@ -249,7 +270,8 @@ class PlaylistManager(ManagerBase):
                 field: _with_parts(getattr(block.video_params, field), changed)
                 for field, changed in parts.items()
             }
-            checked = Video(uri=block.video_params.uri, **update, **own)
+            # by its path as text: its file may not be there
+            checked = Video(uri=str(block.video_params.uri), **update, **own)
             block.adopt_defaults(
                 {field: getattr(checked, field) for field in update.keys() | own}
             )
@@ -410,6 +432,14 @@ class PlaylistManager(ManagerBase):
         except FileNotFoundError:
             self.error.emit(
                 "{}\n\n{}".format(translate("Error", "File not found!"), playlist_file)
+            )
+            return
+        except OSError as e:
+            self._log.error(f"Playlist read error: {e}")
+            self.error.emit(
+                "{}\n\n{}".format(
+                    translate("Error", "Failed to open playlist!"), playlist_file
+                )
             )
             return
 

@@ -52,6 +52,11 @@ jobs:
           7z x -bd -o"$RUNNER_TEMP/portable" dist/*-win64-browser-portable.zip > /dev/null
           app="$RUNNER_TEMP/portable/GridPlayer"
           test -d "$app/portable_data"
+          # These missing resources can leave normal playback working.
+          test -s "$app"/_internal/streamlink-*.dist-info/METADATA
+          test -s "$app/libVLC/plugins/video_filter/libadjust_plugin.dll"
+          test -s "$app/libVLC/plugins/video_filter/libdeinterlace_plugin.dll"
+          test -s "$app"/libVLC/hrtfs/*.sofa
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             version=$(python -c "from gridplayer.version import __version__; print(__version__)")
             test "$GITHUB_REF_NAME" = "v$version-windows"
@@ -113,10 +118,10 @@ jobs:
 
           Choose **Settings → Advanced → Performance** for quality profiles. Custom preserves existing settings. Automatic selects a starting profile for UHD 620 or RTX 5070 Ti. Open **Performance** from the player menu for live diagnostics and JSON export. Start with an empty grid to benchmark a local clip.
 
-          **New in 0.10.0** — Best and Auto can retry another encoding at the same resolution when YouTube refuses a video request. Explicit format choices stay pinned. The dashboard adds Windows memory and handle counts. This release improves tile quality selection, stream cleanup, seeking and proxy compatibility.
+          **New in 0.10.1** — Optional custom Streamlink plugins are available under Settings → Streaming → Link Resolution. Plugins run Python code with your permissions. They are disabled by default. Only install plugins you trust.
 
-          **Playback fixes** — Closing a tile during a screenshot no longer updates a deleted overlay. VLC avoids an extra seek when switching subtitles with external audio. The new subtitle may appear at the next cue.
+          **Fixes** — Playlist saves protect the previous file and preserve missing videos. This build improves stream titles, offline messages, resolver fallback, login handling and cleanup when switching quality. Windows fixes include Explorer drag and drop, startup handling, VLC picture filters, deinterlacing and headphone audio data.
 
-          **Known limitations** — The original YouTube 1440p refusal still needs a Windows retest. Extended memory use and hardware performance on both target PCs remain under review. [Program audit](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/PROGRAM_AUDIT.md)
+          **Known limitations** — Long-term memory use, hardware performance and the original YouTube 1440p refusal still need testing on the target Windows 11 PCs. [Integration and test results](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/PR_INTEGRATION.md)
 
           [Benchmark instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/BROWSER_STREAMS.md#run-the-portable-benchmark)"

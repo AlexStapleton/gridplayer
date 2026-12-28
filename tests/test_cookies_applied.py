@@ -112,6 +112,25 @@ class TestHandingThemToYtDlp:
 
         assert _values(store.jar) == {(".youtube.com", "SID"): "refreshed"}
 
+    def test_a_login_renewed_meanwhile_is_kept(self, settings, store):
+        with ytdl_cookies() as cookie_opts:
+            _store(store, ".youtube.com", "SID", "renewed")
+            _refresh_like_yt_dlp(cookie_opts, "abc")
+
+        assert _values(store.jar) == {(".youtube.com", "SID"): "renewed"}
+
+    def test_a_file_in_use_does_not_fail_the_video(self, settings, store, monkeypatch):
+        def _in_use(*_args):
+            raise PermissionError(13, "The process cannot access the file")
+
+        monkeypatch.setattr(cookies_module, "put_in_place", _in_use)
+
+        with ytdl_cookies() as cookie_opts:
+            _refresh_like_yt_dlp(cookie_opts, "refreshed")
+
+        # nor are the logins left lying about
+        assert [path.name for path in store._path.parent.glob("*.tmp")] == []
+
 
 class TestHandingThemToStreamlink:
     def test_a_session_gets_them(self, settings, store):
@@ -163,7 +182,7 @@ class TestEveryPlaceThatReachesOut:
         assert _values(_read_back(opened_with)) == {(".youtube.com", "SID"): "abc"}
 
     def test_the_streamlink_resolver(self, mocker, settings, store):
-        mocker.patch.object(resolver_streamlink, "Streamlink", _FakeSession)
+        mocker.patch.object(resolver_streamlink, "session_with_plugins", _FakeSession)
 
         session = resolver_streamlink.StreamlinkResolver("http://host/v")._session
 

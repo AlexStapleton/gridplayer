@@ -2,6 +2,8 @@
 
 ## Browser streams and Windows performance
 
+The [integration tracker for PRs 1–5](plans/PR_INTEGRATION.md) records the combined changes, regression tests and remaining Windows checks for 0.10.1.
+
 The [0.10.0 program review](plans/PROGRAM_AUDIT.md) tracks reproduced bugs, fixes, measurements and outstanding Windows checks.
 
 The [implementation tracker](plans/BROWSER_STREAMS.md#phase-progress) records what shipped, test results and remaining work for this fork. Phase numbers identify areas of work. A Windows build can include changes from several phases.

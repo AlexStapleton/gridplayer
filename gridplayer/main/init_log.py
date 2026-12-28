@@ -1,3 +1,5 @@
+import logging
+
 from PyQt6.QtCore import qInstallMessageHandler
 
 from gridplayer.settings import Settings
@@ -16,12 +18,20 @@ def init_log():
         max_log_size = None
         max_log_backups = None
 
-    log_config.config_log(
-        log_path=log_path,
-        log_level=Settings().get("logging/log_level"),
-        max_log_size=max_log_size,
-        max_log_backups=max_log_backups,
-    )
+    log_level = Settings().get("logging/log_level")
+
+    try:
+        log_config.config_log(
+            log_path=log_path,
+            log_level=log_level,
+            max_log_size=max_log_size,
+            max_log_backups=max_log_backups,
+        )
+    except (OSError, ValueError) as e:
+        # a portable copy in a folder that can't be written in, say: dictConfig
+        # says it with a ValueError. No reason not to start
+        log_config.config_log(log_path=None, log_level=log_level)
+        logging.getLogger(__name__).warning(f"No log is kept: {e} ({e.__cause__})")
 
     log_qt = log_config.QtLogHandler()
     qInstallMessageHandler(log_qt.handle)

@@ -196,6 +196,19 @@ def test_a_closing_pane_does_not_start_loading_a_new_stream(mocker):
     block.stream.load_quality.assert_not_called()
 
 
+def test_quality_replacement_releases_only_previous_proxy_urls(mocker):
+    block = _block(mocker)
+    commands = block._ctx.commands
+    commands.add_stream.side_effect = ["first", "second"]
+    block.stream.load_quality("360p")
+    block.stream.load_quality("720p")
+    commands.release_stream.assert_called_once_with("first")
+    assert block.stream._proxied_urls == ("second",)
+    block.stream.release_streams()
+    assert commands.release_stream.call_count == 2
+    commands.release_stream.assert_called_with("second")
+
+
 def test_auto_survives_the_rung_it_picked(mocker):
     block = _block(mocker, pane_height=700)
 

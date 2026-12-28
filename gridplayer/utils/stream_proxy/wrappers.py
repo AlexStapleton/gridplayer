@@ -36,6 +36,7 @@ from gridplayer.utils.stream_proxy.m3u8 import (
     build_master_playlist,
     build_media_playlist,
     build_rendition_master_playlist,
+    keep_live_edge,
     m3u8_to_str,
 )
 from gridplayer.utils.stream_proxy.mp4 import (
@@ -291,6 +292,11 @@ class HLSProxy(HTTPStreamProxy):
     def _fetch_playlist(self) -> M3U8:
         self._res = self._fetch()
 
+        # as HLS says it is, whatever the host does: names in it that aren't
+        # plain letters came out as other addresses. Some start with a mark that
+        # says so, which is no part of it
+        self._res.encoding = "utf-8-sig"
+
         return parse_m3u8(self._res.text, self._playlist_base_url)
 
     @property
@@ -305,6 +311,10 @@ class HLSProxy(HTTPStreamProxy):
         return urljoin(self._fetched_from, ".")
 
     def _proxify_hls_playlist(self, hls_playlist: M3U8) -> str:
+        # before its segments are pointed at us, not after: a live window can
+        # list thousands
+        keep_live_edge(hls_playlist)
+
         if self._is_served_by_position(hls_playlist):
             self._point_at_positions(hls_playlist)
         else:
@@ -699,24 +709,23 @@ class DASHPlaylistStream(GeneratedPlaylistStream):
             raise StreamError("DASH stream has no segments")
 
         init_fragment = self.stream.init_fragment
+        fragments = self.stream.fragments
+
+        # all at once: see add_fragments
+        *urls, init_url = self.server.add_fragments(
+            self.stream, [*map(str, range(len(fragments))), FRAGMENT_INIT]
+        )
 
         return build_media_playlist(
             segments=[
-                self._proxify_fragment(fragment, str(fragment_idx))
-                for fragment_idx, fragment in enumerate(self.stream.fragments)
+                dataclasses.replace(fragment, url=url)
+                for fragment, url in zip(fragments, urls, strict=True)
             ],
             init_segment=(
-                self._proxify_fragment(init_fragment, FRAGMENT_INIT)
+                dataclasses.replace(init_fragment, url=init_url)
                 if init_fragment is not None
                 else None
             ),
-        )
-
-    def _proxify_fragment(
-        self, fragment: StreamFragment, fragment_id: str
-    ) -> StreamFragment:
-        return dataclasses.replace(
-            fragment, url=self._proxify_fragment_url(fragment_id)
         )
 
 

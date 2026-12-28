@@ -32,7 +32,7 @@ from gridplayer.params.static import CacheMode, VideoDriver, YtdlpChannel
 from gridplayer.params.theme import set_secondary
 from gridplayer.playlist_settings import PlaylistSettings
 from gridplayer.settings import Settings, default_value
-from gridplayer.utils import cache
+from gridplayer.utils import cache, streamlink_plugins
 from gridplayer.utils.app_dir import get_app_data_dir
 from gridplayer.utils.cookies import (
     cookie_store,
@@ -274,7 +274,7 @@ class SettingsDialog(PagedDialog):
         return self.mpvConfOpenButton
 
     def _slot_mpv_conf_check(self):
-        #: button: checks mpv.conf for lines MPV can't use
+        #: button: looks for what can't be used in mpv.conf, or in the plugins folder
         self.mpvConfCheckButton = QPushButton(translate("SettingsDialog", "Check"))
         self.mpvConfCheckButton.setToolTip(
             translate("SettingsDialog", "Show the lines that can't be used")
@@ -282,6 +282,33 @@ class SettingsDialog(PagedDialog):
         self.mpvConfCheckButton.setAutoDefault(False)
         self.mpvConfCheckButton.clicked.connect(self.check_mpv_conf)
         return self.mpvConfCheckButton
+
+    def _slot_streamlink_plugins_open(self):
+        self.pluginsOpenButton = QPushButton(translate("SettingsDialog", "Open"))
+        self.pluginsOpenButton.setToolTip(
+            #: tooltip of the Open button; FOLDER is where the plugins are
+            translate(
+                "SettingsDialog",
+                "Open the plugins folder, made if there isn't one:\n{FOLDER}",
+            ).format(FOLDER=streamlink_plugins.plugins_dir())
+        )
+        self.pluginsOpenButton.setAutoDefault(False)
+        self.pluginsOpenButton.clicked.connect(self.open_streamlink_plugins)
+        return self.pluginsOpenButton
+
+    def _slot_streamlink_plugins_check(self):
+        #: button: looks for what can't be used in mpv.conf, or in the plugins folder
+        self.pluginsCheckButton = QPushButton(translate("SettingsDialog", "Check"))
+        self.pluginsCheckButton.setToolTip(
+            translate("SettingsDialog", "Load the plugins and show any that fail")
+        )
+        self.pluginsCheckButton.setAutoDefault(False)
+        self.pluginsCheckButton.clicked.connect(self.check_streamlink_plugins)
+        return self.pluginsCheckButton
+
+    def _slot_streamlink_plugins_notice(self):
+        self.pluginsNotice = NoticeBubble()
+        return self.pluginsNotice
 
     def _slot_youtube_test(self):
         self.streamingTestButton = QPushButton(
@@ -373,6 +400,9 @@ class SettingsDialog(PagedDialog):
 
         self.form_of("cache/mode").values_changed.connect(self.cache_mode_selected)
         self.form_of("player/mpv_conf").values_changed.connect(self.mpv_conf_switched)
+        self.form_of(streamlink_plugins.SETTING).values_changed.connect(
+            self.streamlink_plugins_switched
+        )
         self.form_of("player/video_driver").values_changed.connect(
             self.video_driver_selected
         )
@@ -398,6 +428,28 @@ class SettingsDialog(PagedDialog):
         self.mpvConfOpenButton.setVisible(is_on)
         self.mpvConfCheckButton.setVisible(is_on)
 
+    def streamlink_plugins_switched(self, *_):
+        is_on = bool(self.value(streamlink_plugins.SETTING))
+
+        self.pluginsOpenButton.setVisible(is_on)
+        self.pluginsCheckButton.setVisible(is_on)
+
+        if not is_on:
+            self.pluginsNotice.hide()
+            return
+
+        self.pluginsNotice.say(
+            translate("SettingsDialog", "Only add plugins you trust"),
+            (
+                translate(
+                    "SettingsDialog",
+                    "A plugin is a program. It can do anything you can on this"
+                    " computer, such as read your files and saved logins.",
+                ),
+            ),
+            is_warning=True,
+        )
+
     def cache_mode_selected(self, *_):
         # nothing on disk to see, kept in memory
         self.cacheOpen.setEnabled(self.value("cache/mode") == CacheMode.DISK)
@@ -415,6 +467,7 @@ class SettingsDialog(PagedDialog):
 
         self.cache_mode_selected()
         self.mpv_conf_switched()
+        self.streamlink_plugins_switched()
         self.video_driver_selected()
         self.update_reset_page()
 
@@ -977,6 +1030,64 @@ class SettingsDialog(PagedDialog):
                 "SettingsDialog", "Options used: {TAKEN}. Lines skipped: {SKIPPED}."
             ).format(TAKEN=taken, SKIPPED=len(skipped)),
             info=lines,
+        )
+
+    def open_streamlink_plugins(self):
+        try:
+            folder = streamlink_plugins.make_plugins_dir()
+        except OSError as e:
+            QCustomMessageBox.warning(
+                self,
+                translate("SettingsDialog", "Streamlink plugins"),
+                translate("SettingsDialog", "Couldn't make the plugins folder"),
+                info=html.escape(str(e)),
+            )
+            return
+
+        open_folder(folder)
+
+    def check_streamlink_plugins(self):
+        title = translate("SettingsDialog", "Streamlink plugins")
+        found = streamlink_plugins.user_plugins()
+
+        if not found.plugins and not found.failed:
+            QCustomMessageBox.information(
+                self,
+                title,
+                translate("SettingsDialog", "There are no plugins yet"),
+                info=translate(
+                    "SettingsDialog",
+                    "Click Open and put .py files in the folder. Names that start"
+                    ' with "_" are left out.',
+                ),
+            )
+            return
+
+        #: a plugin's file that isn't used: FILE is its name, REASON why
+        line_text = translate("SettingsDialog", "{FILE}: {REASON}")
+        #: why a file in the plugins folder isn't used, after its name
+        no_plugin = translate("SettingsDialog", "no plugin in it")
+
+        lines = [f"<code>{html.escape(name)}.py</code>" for name in found.plugins]
+        lines += [
+            line_text.format(
+                FILE=f"<code>{html.escape(failed.file_name)}</code>",
+                REASON=no_plugin if failed.error is None else html.escape(failed.error),
+            )
+            for failed in found.failed
+        ]
+
+        show = (
+            QCustomMessageBox.warning if found.failed else QCustomMessageBox.information
+        )
+        show(
+            self,
+            title,
+            #: LOADED and FAILED are how many of the plugins do
+            translate(
+                "SettingsDialog", "Plugins loaded: {LOADED}. Failed: {FAILED}."
+            ).format(LOADED=len(found.plugins), FAILED=len(found.failed)),
+            info="<br>".join(lines),
         )
 
     def open_data_dir(self):

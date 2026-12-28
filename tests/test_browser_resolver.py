@@ -364,20 +364,21 @@ def test_auto_retains_only_untried_candidates_within_three_attempts(mocker):
 
 def test_hls_match_releases_short_lived_streamlink_sessions(monkeypatch):
     sessions = []
-    factory = resolver_streamlink.Streamlink
+    factory = resolver_streamlink.session_with_plugins
 
     def track_session():
         session = factory()
         sessions.append(weakref.ref(session))
         return session
 
-    monkeypatch.setattr(resolver_streamlink, "Streamlink", track_session)
+    monkeypatch.setattr(resolver_streamlink, "session_with_plugins", track_session)
     monkeypatch.setattr(resolver_streamlink, "configure_session", lambda _: None)
     resolver = browser.StreamlinkResolver
     assert resolver.is_able_to_handle(MEDIA)
+    assert not sessions  # No preliminary network lookup.
     assert resolver(MEDIA)._plugin.module == "hls"
     gc.collect()
-    assert len(sessions) == 2
+    assert len(sessions) == 1
     assert all(ref() is None for ref in sessions)
 
 

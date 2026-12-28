@@ -270,3 +270,19 @@ class TestHowFarALinkFoundToBeAListIsRead:
             _ = YoutubeDLResolver("https://list.test/50", progress=progress)._video_info
 
         assert read == [1, 2]
+
+
+def test_every_sites_pattern_is_compiled_once_for_all_links(mocker):
+    """By many links together, each compiled them all."""
+
+    made = mocker.patch.object(resolver_yt_dlp, "YoutubeDL")
+    sites = {name: mocker.Mock() for name in ("a", "b")}
+    made.return_value.__enter__.return_value._ies = sites
+    mocker.patch.object(resolver_yt_dlp, "_is_warmed_up", False)
+
+    for _ in range(3):
+        assert YoutubeDLResolver.is_able_to_handle("https://nobody.example/")
+
+    made.assert_called_once()
+    for site in sites.values():
+        site.suitable.assert_called_once()

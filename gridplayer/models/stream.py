@@ -1,6 +1,6 @@
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Optional
 
@@ -13,10 +13,23 @@ class HashableDict(dict):
         return hash(frozenset(self.items()))
 
 
+@dataclass(frozen=True, order=True)
+class StreamCookie:
+    """A cookie a site set as its link was resolved. Its value is left out of
+    what is printed, and so of the log."""
+
+    name: str
+    value: str = field(repr=False)
+    domain: str
+    path: str = "/"
+    is_secure: bool = False
+
+
 @dataclass(frozen=True)
 class StreamSessionOpts:
     service: str
     session_headers: HashableDict | None
+    cookies: tuple[StreamCookie, ...] = ()
 
 
 # what the proxy answers with a playlist instead of the media itself, which

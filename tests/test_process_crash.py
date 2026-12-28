@@ -8,12 +8,17 @@ and the manager is the one watching for it.
 
 import os
 import time
+from multiprocessing import Event as ProcessEvent
 from multiprocessing import Process, Value
 from threading import Event
 from unittest.mock import MagicMock
 
 import pytest
 
+from gridplayer.multiprocess.instance_process import (
+    START_FAILED_EXIT_CODE,
+    InstanceProcess,
+)
 from gridplayer.multiprocess.process_manager import (
     ProcessManager,
     describe_exit_code,
@@ -28,15 +33,29 @@ CRASH_EXIT_CODE = 7
 WAIT_S = 30
 
 
+def _exit_when_told(told, exit_code):
+    told.wait(WAIT_S)
+    os._exit(exit_code)
+
+
 class _Instance:
-    """A process that only exits, and what the manager reads off it."""
+    """A process that only exits, once told to, and what the manager reads
+    off it."""
 
     def __init__(self, exit_code, is_dead=False):
         self.id = f"instance-{exit_code}-{time.monotonic_ns()}"
         self.options = ()
-        self.process = Process(target=os._exit, args=(exit_code,), daemon=True)
+        # not before its players are there: one that had gone by then was told
+        # of another way, now and then, on a busy machine
+        self._told_to_exit = ProcessEvent()
+        self.process = Process(
+            target=_exit_when_told, args=(self._told_to_exit, exit_code), daemon=True
+        )
         self.player_count = Value("i", 0)
         self.is_dead = Value("i", int(is_dead))
+
+    def exit(self):
+        self._told_to_exit.set()
 
     def request_new_player(self, init_data, pipe):
         self.player_count.value += 1
@@ -107,6 +126,7 @@ def test_players_hear_of_their_process_dying(make_manager):
     crashes = _Crashes()
 
     manager.init_player({}, None, (), on_crash=crashes)
+    instance.exit()
 
     assert crashes.reported.wait(WAIT_S)
     assert crashes.codes == [CRASH_EXIT_CODE]
@@ -119,6 +139,7 @@ def test_every_player_of_the_process_hears_of_it(make_manager):
 
     manager.init_player({}, None, (), on_crash=first)
     manager.init_player({}, None, (), on_crash=second)
+    instance.exit()
 
     assert first.reported.wait(WAIT_S)
     assert second.reported.wait(WAIT_S)
@@ -130,10 +151,12 @@ def test_a_dead_process_is_not_handed_new_players(make_manager):
     crashes = _Crashes()
 
     manager.init_player({}, None, (), on_crash=crashes)
+    dead.exit()
     assert crashes.reported.wait(WAIT_S)
     _wait_for_exit(manager, dead)
 
     assert manager.get_instance(()) is fresh
+    fresh.exit()
 
 
 def test_a_process_whose_players_were_all_released_exits_quietly(make_manager):
@@ -142,6 +165,7 @@ def test_a_process_whose_players_were_all_released_exits_quietly(make_manager):
     crashes = _Crashes()
 
     manager.init_player({}, None, (), on_crash=crashes)
+    instance.exit()
     _wait_for_exit(manager, instance)
 
     assert crashes.codes == []
@@ -154,6 +178,7 @@ def test_a_process_that_said_it_was_done_exits_quietly(make_manager):
 
     manager.init_player({}, None, (), on_crash=crashes)
     manager.cleanup_instance(instance.id)
+    instance.exit()
     _wait_for_exit(manager, instance)
 
     assert crashes.codes == []
@@ -166,6 +191,7 @@ def test_a_released_player_is_not_told(make_manager):
 
     player = manager.init_player({}, None, (), on_crash=crashes)
     player.cleanup()
+    instance.exit()
     _wait_for_exit(manager, instance)
 
     assert crashes.codes == []
@@ -178,6 +204,7 @@ def test_a_failing_listener_does_not_stop_the_rest(make_manager):
 
     manager.init_player({}, None, (), on_crash=MagicMock(side_effect=RuntimeError))
     manager.init_player({}, None, (), on_crash=crashes)
+    instance.exit()
 
     assert crashes.reported.wait(WAIT_S)
 
@@ -227,6 +254,29 @@ def driver():
     driver = _Driver()
     yield driver
     driver.cmd_loop_terminate()
+
+
+def test_a_process_that_never_started_is_said_to_be_vlcs(driver):
+    errors = []
+    driver.error.connect(lambda error, _lines: errors.append(error))
+
+    driver.process_crashed(START_FAILED_EXIT_CODE)
+
+    assert errors == ["VLC couldn't start. Check the VLC options in Settings."]
+
+
+def test_a_process_whose_vlc_does_not_start_ends_alone():
+    """Not with the app: only the videos given to it are told."""
+
+    process = MagicMock()
+    process.init_instance.side_effect = RuntimeError("VLC failed to initialize")
+
+    with pytest.raises(SystemExit) as raised:
+        InstanceProcess.process_body(process)
+
+    assert raised.value.code == START_FAILED_EXIT_CODE
+    process.crash.assert_not_called()
+    process.cmd_loop_run.assert_not_called()
 
 
 def test_a_driver_reports_its_process_dying_as_a_video_error(driver):

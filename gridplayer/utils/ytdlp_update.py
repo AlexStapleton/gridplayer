@@ -920,13 +920,20 @@ def _bundled_path() -> list[str]:
 
 
 def _distribution(project: str, path: list[str]) -> metadata.Distribution:
-    """A package found on path. Raises LookupError for one that isn't
-    there."""
+    """A package found on path, the newest where there are more: a GridPlayer
+    unpacked over an older one has the older one's metadata beside its own.
+    Raises LookupError for one that isn't there."""
+
+    newest = None
 
     for distribution in metadata.distributions(name=project, path=path):
-        return distribution
+        if newest is None or is_newer(distribution.version, newest.version):
+            newest = distribution
 
-    raise LookupError(project)
+    if newest is None:
+        raise LookupError(project)
+
+    return newest
 
 
 def _pypi_url() -> str:

@@ -24,6 +24,7 @@ from gridplayer.utils.files import (
     extract_mime_uris,
     extract_mime_video,
     get_playlist_path,
+    has_playable_uris,
     mime_has_video,
 )
 from gridplayer.utils.keymap import drop_switch_modifier
@@ -96,7 +97,7 @@ class DragNDropManager(ManagerBase):
         # the List window over a video: a press there is no drag of the video,
         # nor the player to bring to the front, and rows dropped there are
         # the list's
-        if event.type() in self.event_map and self.is_elsewhere(event_object):
+        if event.type() in self.events and self.is_elsewhere(event_object):
             return False
 
         return super().eventFilter(event_object, event)
@@ -343,7 +344,7 @@ class DragNDropManager(ManagerBase):
 
         # Always accept so Qt sends XdndFinished. Rejecting from a filter
         # without that leaves Dolphin and QXcbDrag stuck until restart.
-        event.acceptProposedAction()
+        _accept_unmoved(event)
         QTimer.singleShot(
             0,
             lambda: self._finish_drop(
@@ -364,10 +365,10 @@ class DragNDropManager(ManagerBase):
 
     def _accept_drag(self, event):
         drag_data = event.mimeData()
-        if not extract_mime_uris(drag_data) and not mime_has_video(drag_data):
+        if not mime_has_video(drag_data) and not has_playable_uris(drag_data):
             return False
 
-        event.acceptProposedAction()
+        _accept_unmoved(event)
         return True
 
     def _dropped_video(self, mime_data) -> tuple:
@@ -603,3 +604,28 @@ class DragNDropManager(ManagerBase):
             and self._drop_block is not self._source_block
         ):
             self._drop_block.set_drop_indicator(DropIndicator.NONE)
+
+
+def _accept_unmoved(event):
+    """Take what is dragged without it being moved here: Explorer deletes a
+    file a drop has moved, and holding Shift, which is to replace with us, is
+    to move with it. A cell is ours to take as offered.
+
+    Whether Shift is held is still told by proposedAction(), which this leaves
+    as it was.
+    """
+
+    if not mime_has_video(event.mimeData()):
+        for action in (Qt.DropAction.CopyAction, Qt.DropAction.LinkAction):
+            if event.possibleActions() & action:
+                event.setDropAction(action)
+                event.accept()
+                return
+
+        if env.IS_WINDOWS:
+            # only to be moved: refused as far as Explorer is told
+            event.setDropAction(Qt.DropAction.IgnoreAction)
+            event.accept()
+            return
+
+    event.acceptProposedAction()

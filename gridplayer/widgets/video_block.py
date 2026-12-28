@@ -627,6 +627,7 @@ class VideoBlock(QWidget):
         self.url_resolver.unplayable.disconnect()
 
         self.url_resolver.cleanup()
+        self.url_resolver.deleteLater()
 
         self.url_resolver = self.init_url_resolver()
 
@@ -796,7 +797,8 @@ class VideoBlock(QWidget):
         if not self.is_playing_file:
             return self.network_error()
 
-        return self.error()
+        self.error()
+        self.status.look_for_failed_file()
 
     def error(self):
         self._is_error = True

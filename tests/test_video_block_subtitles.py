@@ -311,6 +311,18 @@ class TestFilesKeptBesideTheVideo:
         assert block.video_params.external_subtitles == []
         assert block.video_params.subtitle_selection == SubtitleDisabled()
 
+    def test_a_pick_stays_where_the_video_is_not_there_either(self, tmp_path):
+        """Their drive is away: both are back another day."""
+
+        block = _block(tmp_path)
+        picked = SubtitleExternal(file=tmp_path / "Moved.srt")
+        block.video_params.uri = tmp_path / "Moved.mp4"
+        block.video_params.subtitle_selection = picked
+
+        block.subtitles._forget_files_that_are_gone()
+
+        assert block.video_params.subtitle_selection == picked
+
     def test_a_file_that_is_gone_is_let_go_of(self, tmp_path):
         block = _block(tmp_path)
         subtitles = tmp_path / "Moved.srt"

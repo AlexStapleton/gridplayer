@@ -1,6 +1,8 @@
 from gridplayer.multiprocess.command_loop import CommandLoopThreaded
+from gridplayer.multiprocess.instance_process import START_FAILED_EXIT_CODE
 from gridplayer.multiprocess.process_manager import describe_exit_code
 from gridplayer.utils.qt import translate
+from gridplayer.utils.video_errors import vlc_start_failed_txt
 from gridplayer.vlc_player.static import MediaInput
 from gridplayer.widgets.video_driver_base import VideoDriverBase
 
@@ -32,6 +34,10 @@ class VLCVideoDriverThreaded(CommandLoopThreaded, VideoDriverBase):
         self._log.error(
             f"Video process died with exit code {describe_exit_code(exit_code)}"
         )
+
+        if exit_code == START_FAILED_EXIT_CODE:
+            self.error.emit(vlc_start_failed_txt(), ())
+            return
 
         self.error.emit(translate("Video Error", "Video process crashed"), ())
 

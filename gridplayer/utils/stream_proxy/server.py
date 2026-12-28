@@ -727,6 +727,8 @@ def _pick_audio_track(stream: Stream, name: str) -> Stream | None:
 
 class ProxyRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Send the body without waiting for the player to acknowledge headers.
+    disable_nagle_algorithm = True
 
     def __init__(self, *args, **kwargs):
         self._log = logging.getLogger(self.__class__.__name__)

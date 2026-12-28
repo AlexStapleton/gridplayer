@@ -58,6 +58,9 @@ class WindowStateManager(ManagerBase):
 
         # asked to quit rather than to close, which the tray may take
         self._is_quitting = False
+        # asked about unsaved changes already, as the session was ending
+        self._is_save_settled = False
+        self._settled_state = None
 
         self._quit_watcher = None
 
@@ -84,7 +87,8 @@ class WindowStateManager(ManagerBase):
         app.setQuitOnLastWindowClosed(False)
 
         # logging off closes every window, which must not go to the tray
-        app.commitDataRequest.connect(self._set_quitting)
+        app.commitDataRequest.connect(self._on_session_ending)
+        app.applicationStateChanged.connect(self._on_active_again)
 
         if env.IS_MACOS:
             # Cmd+Q and Quit in the Dock
@@ -146,12 +150,20 @@ class WindowStateManager(ManagerBase):
             self._ctx.commands.show_tray_note()
             return True
 
+        if (
+            self._is_save_settled
+            and self._ctx.commands.playlist_state() != self._settled_state
+        ):
+            # changed since it was asked about: whatever was ending the session
+            # was called off, and nothing told us
+            self._is_save_settled = False
+
         # Ask about unsaved changes while the window is still up, then take it
         # off screen before closing the playlist: closing it releases the video
         # players, and a hardware video output takes a moment to let go, which
         # the user would otherwise sit and watch happen pane by pane. From the
         # tray, the question brings the window back with it.
-        if not self._ctx.commands.check_playlist_save():
+        if not self._is_save_settled and not self._ctx.commands.check_playlist_save():
             self._is_quitting = False
             event.ignore()
             return True
@@ -174,6 +186,36 @@ class WindowStateManager(ManagerBase):
 
     def _set_quitting(self, *_):
         self._is_quitting = True
+
+    def _on_session_ending(self, session):
+        self._is_quitting = True
+
+        if not env.IS_WINDOWS:
+            return
+
+        # Now is the time to ask: by the time the windows are closed, Windows
+        # is ending the app, and what wasn't saved is lost
+        if session.allowsInteraction():
+            is_settled = self._ctx.commands.check_playlist_save()
+            session.release()
+
+            if not is_settled:
+                session.cancel()
+                self._is_quitting = False
+                return
+
+            self._is_save_settled = True
+            self._settled_state = self._ctx.commands.playlist_state()
+
+        self._ctx.commands.remember_last_playlist()
+
+    def _on_active_again(self, state):
+        """Worked with again: whatever was ending the session was called off,
+        and closing the player goes to the tray, and asks, as before."""
+
+        if self._is_save_settled and state == Qt.ApplicationState.ApplicationActive:
+            self._is_save_settled = False
+            self._is_quitting = False
 
     def cmd_fullscreen(self):
         if self.parent().isFullScreen():

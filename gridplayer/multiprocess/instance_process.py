@@ -1,5 +1,6 @@
 import logging
 import secrets
+import sys
 import traceback
 from abc import ABC, abstractmethod
 from multiprocessing import Value, parent_process
@@ -14,6 +15,8 @@ from gridplayer.utils.log_config import child_process_config
 from gridplayer.utils.misc import end_process
 
 ORPHANED_EXIT_CODE = 1
+# its player never started, VLC given an option it doesn't know for one
+START_FAILED_EXIT_CODE = 3
 
 
 class InstanceProcess(CommandLoop, ABC):
@@ -137,7 +140,14 @@ class InstanceProcess(CommandLoop, ABC):
 
         logger.debug("Starting process...")
 
-        self.init_instance()
+        try:
+            self.init_instance()
+        except Exception:
+            # the videos given to this process are told by its exit code, and
+            # the rest of the app is none the worse for it
+            logger.critical("Failed to start", exc_info=True)
+            sys.exit(START_FAILED_EXIT_CODE)
+
         self.cmd_loop_run()
 
         logger.debug("Terminating process...")
@@ -163,7 +173,9 @@ class InstanceProcess(CommandLoop, ABC):
 
     # process
     def release_player(self, player_id):
-        self._players[player_id].cleanup_final()
+        # let go of here too: kept, it has its pipe open for as long as this
+        # process has another player
+        self._players.pop(player_id).cleanup_final()
 
         with self.player_count.get_lock():
             self.player_count.value -= 1

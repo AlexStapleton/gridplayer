@@ -9,6 +9,7 @@ import requests
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 from requests import Response
+from streamlink import Streamlink
 from streamlink.stream.hls import parse_m3u8
 
 from gridplayer.models.stream import (
@@ -33,6 +34,7 @@ from gridplayer.utils.stream_proxy.wrappers import (
     M3U8_CONTENT_TYPE,
     DASHPlaylistStream,
     HLSMuxedStream,
+    HLSProxy,
     HTTPPlaylistStream,
 )
 
@@ -58,9 +60,17 @@ class FakeServer:
     def __init__(self):
         self.streams = []
         self.fragments = []
+        self.hls_segments = []
 
-    def add_stream(self, stream: Stream, fragment: str | None = None) -> str:
+    def add_fragments(self, stream: Stream, fragments) -> list[str]:
+        return [self.add_stream(stream, fragment=fragment) for fragment in fragments]
+
+    def add_stream(
+        self, stream: Stream, fragment: str | None = None, *, hls_segment=False
+    ) -> str:
         self.streams.append(stream)
+        if hls_segment:
+            self.hls_segments.append(stream)
 
         if fragment is None:
             return f"http://proxy/{len(self.streams)}"
@@ -994,3 +1004,48 @@ def test_empty_live_reader_signals_eof_without_retrying_stale_url(serving, mocke
     assert response.status_code == 200
     assert response.content == b""
     opened.assert_called_once()
+
+
+class TestAPlaylistAsTheHostSendsIt:
+    def _served(self, text: str) -> tuple[str, FakeServer]:
+        response = _fetched("https://cdn.example/live/index.m3u8")
+        response.status_code = 200
+        response._content = text.encode("utf-8")
+        # what requests takes a text with no charset said for
+        response.encoding = "ISO-8859-1"
+
+        server = FakeServer()
+        proxy = HLSProxy(
+            server=server, session_opts=None, session_=Streamlink(), url=response.url
+        )
+        proxy._fetch = lambda **_kwargs: response
+        proxy.open()
+
+        return proxy.response.text, server
+
+    def test_names_in_it_are_read_as_utf_8(self):
+        _text, server = self._served(
+            "#EXTM3U\n#EXTINF:2,\nfußball.ts\n#EXT-X-ENDLIST\n"
+        )
+
+        assert [s.url for s in server.streams] == [
+            "https://cdn.example/live/fußball.ts"
+        ]
+
+    def test_a_mark_before_it_is_no_part_of_it(self):
+        _text, server = self._served(
+            "\ufeff#EXTM3U\n#EXTINF:2,\n1.ts\n#EXT-X-ENDLIST\n"
+        )
+
+        assert [s.url for s in server.streams] == ["https://cdn.example/live/1.ts"]
+
+    def test_only_the_edge_of_a_long_window_is_pointed_at_us(self):
+        window = "".join(f"#EXTINF:2,\n{n}.ts\n" for n in range(3000))
+
+        text, server = self._served(f"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n{window}")
+
+        assert len(server.streams) == 16
+        assert server.hls_segments == server.streams
+        assert server.streams[-1].url == "https://cdn.example/live/2999.ts"
+        # numbered from where the edge starts
+        assert f"#EXT-X-MEDIA-SEQUENCE:{7 + 3000 - 16}" in text

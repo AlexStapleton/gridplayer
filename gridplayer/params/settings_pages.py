@@ -345,6 +345,12 @@ PAGES = (
                 "streaming/hls_via_streamlink",
                 "streaming/resolver_priority",
                 "streaming/browser_media",
+                Row(
+                    Slot("streamlink_plugins_open", before_field=True),
+                    Slot("streamlink_plugins_check", before_field=True),
+                    "streaming/streamlink_plugins",
+                ),
+                Slot("streamlink_plugins_notice", under_card=True),
             ),
             Section(
                 translate("SettingsDialog", "Resolver priority patterns"),

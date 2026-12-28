@@ -367,18 +367,39 @@ def _audio_output_options() -> list[str]:
 
 def typed_option_names() -> frozenset[str]:
     """The names of the VLC options typed by hand in Settings, "no-" taken
-    off: what they set is theirs."""
+    off: what they set is theirs. None where they can't be read: VLC is not
+    started with those, and that is told then."""
+
+    try:
+        options = list(_iter_settings_options())
+    except ValueError:
+        return frozenset()
 
     names = set()
-    for option in _iter_settings_options():
+    for option in options:
         name = option.lstrip("-").split("=", 1)[0]
         names.add(name.removeprefix("no-"))
 
     return frozenset(names)
 
 
+def _split_options(typed: str) -> list[str]:
+    """As a shell takes them apart: at the spaces, but none in quotes. Raises
+    ValueError for a quote that isn't closed."""
+
+    lexer = shlex.shlex(typed, posix=True, punctuation_chars=False)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+
+    if env.IS_WINDOWS:
+        # what folders are told apart by there, not what quotes a character
+        lexer.escape = ""
+
+    return list(lexer)
+
+
 def _iter_settings_options() -> Iterator[str]:
-    options = shlex.split(Settings().sync_get("misc/vlc_options"))
+    options = _split_options(Settings().sync_get("misc/vlc_options"))
 
     for opt_idx, opt in enumerate(options):
         if not opt.startswith("-"):

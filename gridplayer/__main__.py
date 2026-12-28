@@ -2,13 +2,20 @@ import warnings
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
-import sys
 from multiprocessing import freeze_support
+
+if __name__ == "__main__":
+    # A packaged VLC process starts here too, and ends here: it has no use for
+    # what the player imports below
+    freeze_support()
+
+import sys
 
 from gridplayer.main.init_app_env import init_app_env, pick_qt_platform
 from gridplayer.main.init_cli import init_cli_args
 from gridplayer.main.init_log import init_log
 from gridplayer.main.run import run_app
+from gridplayer.main.working_folder import leave_working_folder
 from gridplayer.params import env
 from gridplayer.settings import Settings
 from gridplayer.utils.excepthook import excepthook
@@ -23,9 +30,9 @@ def main():
     if env.IS_LINUX:
         limit_malloc_arenas()
 
-    freeze_support()
-
     args = init_cli_args()
+
+    leave_working_folder()
 
     # before anything else: it only imports, and its result is a file
     if args.try_yt_dlp:

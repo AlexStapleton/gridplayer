@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QApplication
 from gridplayer.models.media_list import ListItem, ListSource, MediaList
 from gridplayer.models.video import Video, VideoBlockMime
 from gridplayer.params.static import ListSourceKind
+from gridplayer.utils import files
 from gridplayer.utils.files import (
     LIST_MIME,
     VIDEO_MIME,
@@ -18,6 +19,7 @@ from gridplayer.utils.files import (
     extract_mime_list,
     extract_mime_uris,
     extract_mime_video,
+    has_playable_uris,
 )
 
 ROOT = Path("/shows")
@@ -165,3 +167,51 @@ class TestFilesDropped:
             "http://tv/notes.txt",
             "https://youtu.be/x",
         ]
+
+
+class TestWhetherAnyPlays:
+    @pytest.fixture(autouse=True)
+    def looked(self, monkeypatch):
+        monkeypatch.setattr(files, "_last_asked", None)
+        looked = []
+        is_file = Path.is_file
+        monkeypatch.setattr(
+            Path, "is_file", lambda self: looked.append(self) or is_file(self)
+        )
+        return looked
+
+    def _mime(self, *paths):
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(str(path)) for path in paths])
+        return data
+
+    def test_no_further_than_the_first(self, tmp_path, looked):
+        paths = [tmp_path / f"{n}.mp4" for n in range(100)]
+        for path in paths:
+            path.touch()
+
+        for _ in range(5):
+            assert has_playable_uris(self._mime(*paths))
+
+        assert looked == [paths[0]]
+
+    def test_none_is_asked_once_for_a_drag(self, tmp_path, looked):
+        paths = [tmp_path / f"{n}.mp4" for n in range(10)]
+
+        for _ in range(5):
+            assert not has_playable_uris(self._mime(*paths))
+
+        assert len(looked) == 10
+
+    def test_no_clipboard_is_nothing_to_play(self):
+        """What Qt gives where it can't be read: the menu raised on it."""
+
+        assert not has_playable_uris(None)
+        assert extract_mime_uris(None) == []
+
+    def test_other_files_are_asked_anew(self, tmp_path):
+        (tmp_path / "a.mp4").touch()
+
+        assert not has_playable_uris(self._mime(tmp_path / "b.mp4"))
+        assert has_playable_uris(self._mime(tmp_path / "a.mp4"))
+        assert has_playable_uris(self._mime(tmp_path))

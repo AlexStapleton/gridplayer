@@ -6,6 +6,7 @@ from PyQt6.QtGui import QDrag
 from PyQt6.QtWidgets import QApplication
 
 from gridplayer.dialogs.exception import ExceptionDialog
+from gridplayer.utils.keepawake import let_screensaver_back
 from gridplayer.utils.misc import force_terminate
 
 # drags under way: the system holds the mouse for one, and a dialog shown
@@ -67,6 +68,8 @@ def _tell_and_quit(exception_txt: str):
     for w in QApplication.topLevelWidgets():
         w.hide()
     QApplication.restoreOverrideCursor()
+
+    let_screensaver_back()
 
     exc_dialog = ExceptionDialog(exception_txt)
     exc_dialog.exec()

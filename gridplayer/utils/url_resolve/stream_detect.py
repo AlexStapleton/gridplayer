@@ -5,8 +5,10 @@ import re
 from streamlink import Streamlink
 from streamlink.stream.http import HTTPStream
 
+from gridplayer.models.stream import StreamCookie
 from gridplayer.utils.network import configure_session
 from gridplayer.utils.stream_proxy.mp4 import is_fragmented
+from gridplayer.utils.url_resolve.site_cookies import put_cookies
 from gridplayer.utils.url_resolve.static import BadURLException
 
 MANIFEST_HEAD = 4096
@@ -16,6 +18,7 @@ FILE_HEAD = 64 * 1024
 def _session_for(
     session: Streamlink | None,
     session_headers: dict[str, str] | None,
+    cookies: tuple[StreamCookie, ...] = (),
 ) -> Streamlink:
     """A session to probe with, made here when the caller brought none.
 
@@ -26,7 +29,7 @@ def _session_for(
     if session is not None:
         return session
 
-    session = Streamlink()
+    session = Streamlink(plugins_builtin=False)
 
     configure_session(session)
 
@@ -36,6 +39,8 @@ def _session_for(
     if session_headers:
         session.http.headers.update(session_headers)
 
+    put_cookies(session, cookies)
+
     return session
 
 
@@ -43,10 +48,15 @@ def is_hls_live_stream(
     url: str,
     session: Streamlink | None = None,
     session_headers: dict[str, str] | None = None,
+    stream_headers: dict[str, str] | None = None,
+    cookies: tuple[StreamCookie, ...] = (),
 ) -> bool:
-    session = _session_for(session, session_headers)
+    """stream_headers are the stream's own, sent over those of the session,
+    whoever brought it."""
 
-    http_stream = HTTPStream(session, url, buffered=False)
+    session = _session_for(session, session_headers, cookies)
+
+    http_stream = HTTPStream(session, url, buffered=False, headers=stream_headers)
     with contextlib.closing(http_stream.open()) as stream:
         lines = (line.decode("utf-8") for line in stream)
 
@@ -84,10 +94,11 @@ def is_dash_live_stream(
     url: str,
     session: Streamlink | None = None,
     session_headers: dict[str, str] | None = None,
+    cookies: tuple[StreamCookie, ...] = (),
 ) -> bool:
     """A DASH manifest is live when it declares itself dynamic."""
 
-    session = _session_for(session, session_headers)
+    session = _session_for(session, session_headers, cookies)
 
     manifest = session.http.get(url).text
 
@@ -98,10 +109,11 @@ def is_fragmented_stream(
     url: str,
     session: Streamlink | None = None,
     session_headers: dict[str, str] | None = None,
+    cookies: tuple[StreamCookie, ...] = (),
 ) -> bool:
     """Whether a plain file is fragmented, and so can be cut into segments."""
 
-    session = _session_for(session, session_headers)
+    session = _session_for(session, session_headers, cookies)
 
     with session.http.get(
         url, headers={"Range": f"bytes=0-{FILE_HEAD - 1}"}, stream=True
@@ -113,13 +125,20 @@ def is_http_live_stream(
     url: str,
     session: Streamlink | None = None,
     session_headers: dict[str, str] | None = None,
+    stream_headers: dict[str, str] | None = None,
+    cookies: tuple[StreamCookie, ...] = (),
 ) -> bool:
-    """A live media playlist can have a fixed HTTP body length."""
+    """A live media playlist can have a fixed HTTP body length.
 
-    session = _session_for(session, session_headers)
+    stream_headers as in is_hls_live_stream.
+    """
+
+    session = _session_for(session, session_headers, cookies)
 
     # not using HEAD because some servers will return bad code
-    with session.http.request("GET", url, stream=True) as response:
+    with session.http.request(
+        "GET", url, stream=True, headers=stream_headers
+    ) as response:
         if "text/html" in response.headers.get("Content-Type", ""):
             raise BadURLException(f"URL returned html page {url}")
         size = int(response.headers.get("Content-Length", 0))

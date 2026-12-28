@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 from PyQt6.QtCore import QSettings
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 from yt_dlp.utils import DownloadError
 
@@ -34,6 +35,7 @@ from gridplayer.player.managers.bookmarks import BookmarksRegistry
 from gridplayer.player.managers.lists import MediaListsRegistry
 from gridplayer.playlist_settings import PlaylistSettings
 from gridplayer.settings import Settings
+from gridplayer.utils import network_drive
 from gridplayer.utils.list_errors import ReadErrorKind
 from gridplayer.utils.media_libs import MediaLib
 from gridplayer.utils.stream_proxy.server import (
@@ -62,6 +64,7 @@ from gridplayer.utils.video_errors import (
 )
 from gridplayer.vlc_player import vlc_errors
 from gridplayer.vlc_player.player_base import VlcPlayerBase
+from gridplayer.widgets import video_block_status
 from gridplayer.widgets.video_block import VideoBlock
 from gridplayer.widgets.video_frame_dummy import VideoFrameDummy
 from gridplayer.widgets.video_overlay import OverlayMode
@@ -730,6 +733,35 @@ class TestOnTheCell:
 
         block.video_driver_error("Failed to load media")
 
+        assert block.video_status.error.title == "File not found"
+
+    def test_one_on_the_network_is_told_once_known(
+        self, make_cell, tmp_path, monkeypatch
+    ):
+        """Asked where its server is away, the player stood still."""
+
+        for module in (network_drive, video_block_status):
+            monkeypatch.setattr(module, "is_on_network", lambda _path: True)
+
+        answer = threading.Event()
+        exists = Path.exists
+
+        def _slow(path):
+            if path.name == "away.mp4":
+                assert threading.current_thread() is not threading.main_thread()
+                answer.wait(5)
+            return exists(path)
+
+        monkeypatch.setattr(Path, "exists", _slow)
+
+        block = make_cell(str(tmp_path / "away.mp4"))
+        block.video_params.uri = tmp_path / "away.mp4"
+
+        block.video_driver_error("Failed to load media")
+        assert block.video_status.error.title == "Failed to load media"
+
+        answer.set()
+        QTest.qWait(200)
         assert block.video_status.error.title == "File not found"
 
     def test_a_stream_says_what_the_proxy_was_told(self, make_cell):

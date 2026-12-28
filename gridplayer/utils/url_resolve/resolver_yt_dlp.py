@@ -11,7 +11,7 @@ from types import MappingProxyType
 from urllib.parse import parse_qs, urljoin, urlparse
 
 from yt_dlp import DownloadError, YoutubeDL
-from yt_dlp.utils import UnsupportedError, float_or_none
+from yt_dlp.utils import UnsupportedError, UserNotLive, float_or_none
 
 from gridplayer.models.chapter import Chapter
 from gridplayer.models.media_list import ItemDetails
@@ -35,6 +35,7 @@ from gridplayer.utils.network_errors import failure_txt, log_failure
 from gridplayer.utils.percent_re import untangle_percent_re
 from gridplayer.utils.track_language import language_name
 from gridplayer.utils.url_resolve.resolver_base import ResolverBase
+from gridplayer.utils.url_resolve.site_cookies import cookies_of_format
 from gridplayer.utils.url_resolve.static import (
     BadURLException,
     NoResolverPlugin,
@@ -124,7 +125,8 @@ ORIGINAL_CAPTIONS_NAME_SUFFIX = " (Original)"
 
 
 # see YoutubeDLResolver.is_able_to_handle
-_HANDLE_LOCK = threading.Lock()
+_WARM_UP_LOCK = threading.Lock()
+_is_warmed_up = False
 
 
 class YoutubeDLResolver(ResolverBase):
@@ -143,18 +145,21 @@ class YoutubeDLResolver(ResolverBase):
             return is_dash_live_stream(
                 url=test_stream["url"],
                 session_headers=test_stream.get("http_headers"),
+                cookies=cookies_of_format(test_stream),
             )
 
         if "m3u8" in test_stream["protocol"]:
             return is_hls_live_stream(
                 url=test_stream["url"],
                 session_headers=test_stream.get("http_headers"),
+                cookies=cookies_of_format(test_stream),
             )
 
         if "http" in test_stream["protocol"]:
             return is_http_live_stream(
                 url=test_stream["url"],
                 session_headers=test_stream.get("http_headers"),
+                cookies=cookies_of_format(test_stream),
             )
 
         return False
@@ -201,13 +206,24 @@ class YoutubeDLResolver(ResolverBase):
 
     @staticmethod
     def is_able_to_handle(url: str) -> bool:
-        logger = logging.getLogger("YoutubeDLResolver")
-        # The first answer compiles every site's pattern, 0.23 s alone; links
-        # asking together compiled them all at once, seconds of it. One at a
-        # time, the rest wait for that once and take about 30 ms each
-        with _HANDLE_LOCK, YoutubeDL({"logger": logger}) as ydl:
-            ies = ydl._ies
-            return any(ie.suitable(url) for ie in ies.values())
+        """Always: yt-dlp looks for a video on any page. Asked first all the
+        same, for each site's pattern to be compiled, a quarter of a second,
+        by one link for all: opened together, each compiled them all, seconds
+        of it."""
+
+        global _is_warmed_up
+
+        with _WARM_UP_LOCK:
+            if not _is_warmed_up:
+                logger = logging.getLogger("YoutubeDLResolver")
+
+                with YoutubeDL({"logger": logger}) as ydl:
+                    for ie in ydl._ies.values():
+                        ie.suitable(url)
+
+                _is_warmed_up = True
+
+        return True
 
     @cached_property
     def _video_info(self):
@@ -267,7 +283,9 @@ class YoutubeDLResolver(ResolverBase):
                 if e.exc_info[0] is UnsupportedError:
                     raise NoResolverPlugin
 
-                if "offline" in str(e):
+                # its own error for it says "not currently live"; some sites
+                # raise a plain one instead
+                if e.exc_info[0] is UserNotLive or "offline" in str(e):
                     raise StreamOfflineError
 
                 # yt-dlp has logged the error itself, as one line
@@ -446,6 +464,7 @@ class YoutubeDLResolver(ResolverBase):
             session=StreamSessionOpts(
                 service=self._service_id,
                 session_headers=HashableDict(stream.get("http_headers", {})),
+                cookies=cookies_of_format(stream),
             ),
         )
 
@@ -502,6 +521,7 @@ class YoutubeDLResolver(ResolverBase):
             is_source_fragmented = is_fragmented_stream(
                 url=probe["url"],
                 session_headers=probe.get("http_headers"),
+                cookies=cookies_of_format(probe),
             )
         except Exception as e:
             self._log.debug(f"Failed to probe stream for fragments: {failure_txt(e)}")
@@ -605,7 +625,9 @@ def _manifest_protocol(stream) -> str:
     it: the relay would buy nothing and cost a hop on every segment.
     """
 
-    return "dash_proxy" if needs_relay(stream.get("url", "")) else "direct"
+    is_relayed = needs_relay(stream.get("url", "")) or cookies_of_format(stream)
+
+    return "dash_proxy" if is_relayed else "direct"
 
 
 def _needs_impersonation(stream) -> bool:

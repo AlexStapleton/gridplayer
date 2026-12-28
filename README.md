@@ -6,7 +6,7 @@
 
 ## Windows x64 fork
 
-[Download GridPlayer 0.10.0 portable](https://github.com/AlexStapleton/gridplayer/releases/download/v0.10.0-windows/GridPlayer-0.10.0-win64-browser-portable.zip) · [Performance profiles and benchmark](docs/plans/BROWSER_STREAMS.md#performance-profiles) · [Roadmap](docs/ROADMAP.md)
+[Download GridPlayer 0.10.1 portable](https://github.com/AlexStapleton/gridplayer/releases/download/v0.10.1-windows/GridPlayer-0.10.1-win64-browser-portable.zip) · [Performance profiles and benchmark](docs/plans/BROWSER_STREAMS.md#performance-profiles) · [Roadmap](docs/ROADMAP.md)
 
 Extract the entire ZIP and run GridPlayer.exe. Optional browser discovery uses Microsoft Edge. The original project links below point to upstream releases.
 
@@ -392,6 +392,35 @@ as you add tiles. Compare the same stream and tile sizes when testing different 
 
 To test with generated local HLS, DASH and MP4 media, run
 `uv run --locked --extra browser python -m tests.real_app.run tests/real_app/browser_discovery.py --out build/browser-smoke`.
+
+## Streamlink plugins
+
+GridPlayer opens links with Streamlink and yt-dlp. For a site neither of them knows, you can add a
+[Streamlink plugin](https://streamlink.github.io/api/plugin.html) of your own, or one somebody else wrote.
+
+> **A plugin is a program.** It can do anything you can on your computer: read your files, your saved cookies and
+> logins. Only add plugins you trust. They're off until you turn them on.
+
+1. Go to **Settings -> Streaming -> Link Resolution** and turn on **Use my Streamlink plugins**.
+2. Click **Open**. The plugins folder opens, `streamlink_plugins` in the
+   [data directory](#default-data-directory-locations), with an example in it.
+3. Put the plugin's `.py` file there. Files whose names start with `_` are left out.
+4. Click **Check** to see which plugins load, and what is wrong with those that don't.
+
+A plugin added or changed is used for the next link you open, with no restart. One named as one of Streamlink's own, such
+as `twitch.py`, is used in its place.
+
+What to know when writing one:
+
+- HLS (`.m3u8`) and plain HTTP streams play. DASH streams from a plugin don't.
+- Only a stream's address and headers are used. Playlist or segment classes of the plugin's own are not.
+- YouTube links always go to yt-dlp.
+- What a plugin logs is in GridPlayer's log, at the level set in **Settings -> Logging**: Debug for all of it. It can log
+  its own tokens, so look before you share a log.
+- Each file is on its own: one can't import another.
+- Options a plugin has are at their defaults.
+- The packaged versions come with only the Python modules GridPlayer and Streamlink use.
+- Streams with DRM don't play, with a plugin or without.
 
 ## Streaming cookies
 

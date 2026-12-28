@@ -64,6 +64,16 @@ class CommandLoop:
         with self._self_pipe_lock:
             self._self_pipe.send((cmd_name, cmd_args))
 
+    def cmd_pipe_close(self):
+        """Both ends of the pipe, once its loop is over: what is sent from
+        then on raises an OSError."""
+
+        with self._pipe_lock:
+            self._pipe.close()
+
+        with self._self_pipe_lock:
+            self._self_pipe.close()
+
     def cmd_child_pipe(self):
         return self._self_pipe, self._pipe
 

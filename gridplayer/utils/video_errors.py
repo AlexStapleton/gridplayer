@@ -353,6 +353,15 @@ def unshown_picture_error(message: str) -> ShownError:
     )
 
 
+def vlc_start_failed_txt() -> str:
+    """What a player says where VLC didn't start, which is what it does given
+    an option it doesn't know."""
+
+    return translate(
+        "Video Error", "VLC couldn't start. Check the VLC options in Settings."
+    )
+
+
 def player_error(
     message: str,
     vlc_lines: tuple[str, ...] = (),

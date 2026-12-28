@@ -1078,3 +1078,26 @@ class TestBackToStable:
 
         assert result.outcome is Outcome.UP_TO_DATE
         assert _state(root).in_use == self.NIGHTLY
+
+
+class TestAPackageLeftFromBefore:
+    """Unpacked over an older GridPlayer, both packages' metadata is there."""
+
+    def _version_of(self, tmp_path, *versions):
+        for version in versions:
+            folder = tmp_path / f"yt_dlp-{version}.dist-info"
+            folder.mkdir()
+            (folder / "METADATA").write_text(
+                f"Metadata-Version: 2.1\nName: yt-dlp\nVersion: {version}\n",
+                encoding="utf-8",
+            )
+
+        return u._installed_version("yt-dlp", [str(tmp_path)])
+
+    def test_the_newest_is_read(self, tmp_path):
+        versions = ("2025.10.22", "2026.7.4", "2026.12.12")
+
+        assert self._version_of(tmp_path, *versions) == "2026.12.12"
+
+    def test_none_is_none(self, tmp_path):
+        assert self._version_of(tmp_path) is None

@@ -5,12 +5,29 @@ from streamlink import NoPluginError, PluginError, Streamlink
 from streamlink.plugin import Plugin
 from streamlink.stream.hls import HLSStream, MuxedHLSStream
 
-from gridplayer.models.stream import HashableDict, Stream, Streams, StreamSessionOpts
+from gridplayer.models.stream import (
+    HashableDict,
+    Stream,
+    StreamCookie,
+    Streams,
+    StreamSessionOpts,
+)
 from gridplayer.settings import Settings
 from gridplayer.utils.network import configure_session
 from gridplayer.utils.network_errors import log_failure
+from gridplayer.utils.streamlink_plugins import (
+    argument_defaults,
+    failure_txt,
+    is_user_plugin,
+    session_with_plugins,
+)
 from gridplayer.utils.url_resolve.resolver_base import ResolverBase
-from gridplayer.utils.url_resolve.static import NoResolverPlugin, ResolverFailed
+from gridplayer.utils.url_resolve.site_cookies import cookies_of_session
+from gridplayer.utils.url_resolve.static import (
+    BadURLException,
+    NoResolverPlugin,
+    ResolverFailed,
+)
 from gridplayer.utils.url_resolve.stream_detect import (
     is_hls_live_stream,
     is_http_live_stream,
@@ -29,8 +46,20 @@ def _lookup(session: Streamlink, url: str):
 
 
 class StreamlinkResolver(ResolverBase):
+    def resolve(self):
+        try:
+            return super().resolve()
+        finally:
+            # The relay has its own session. Close the lookup pool even on
+            # a plugin miss, without instantiating an unused cached property.
+            if session := self.__dict__.get("_session"):
+                session.http.close()
+
     @property
     def title(self):
+        # many plugins learn it only as they fetch the streams
+        _ = self._raw_streams
+
         return self._plugin.get_title() or self.url
 
     @cached_property
@@ -38,12 +67,19 @@ class StreamlinkResolver(ResolverBase):
         best_stream = list(self._raw_streams.values())[-1]
 
         if isinstance(best_stream, MuxedHLSStream):
-            return is_hls_live_stream(best_stream.substreams[0].url, self._session)
+            best_stream = best_stream.substreams[0]
 
-        elif isinstance(best_stream, HLSStream):
-            return is_hls_live_stream(best_stream.url, self._session)
+        is_live_stream = (
+            is_hls_live_stream
+            if isinstance(best_stream, HLSStream)
+            else is_http_live_stream
+        )
 
-        return is_http_live_stream(best_stream.url, self._session)
+        return is_live_stream(
+            best_stream.url,
+            self._session,
+            stream_headers=best_stream.args.get("headers"),
+        )
 
     @property
     def streams(self):
@@ -63,17 +99,13 @@ class StreamlinkResolver(ResolverBase):
 
     @staticmethod
     def is_able_to_handle(url: str):
-        session = Streamlink()
-        try:
-            return bool(_lookup(session, url))
-        except NoPluginError:
-            return False
-        finally:
-            session.http.close()
+        # told as it resolves: a link no plugin knows is followed to where it
+        # leads, which is to be done the way the settings say, and only once
+        return True
 
     @cached_property
     def _session(self) -> Streamlink:
-        session = Streamlink()
+        session = session_with_plugins()
 
         configure_session(session)
 
@@ -90,7 +122,9 @@ class StreamlinkResolver(ResolverBase):
         except NoPluginError as e:
             raise NoResolverPlugin from e
 
-        return plugin_class(self._session, resolved_url)
+        return plugin_class(
+            self._session, resolved_url, options=argument_defaults(plugin_class)
+        )
 
     @property
     def _stream_types(self):
@@ -102,6 +136,49 @@ class StreamlinkResolver(ResolverBase):
 
     @cached_property
     def _raw_streams(self):
+        if is_user_plugin(type(self._plugin)):
+            streams = self._streams_of_users_plugin()
+        else:
+            streams = self._streams_of_plugin()
+
+        self._log.debug(f"Streamlink - {len(streams)} stream(s) found")
+
+        streams.pop("best", None)
+        streams.pop("worst", None)
+
+        return streams
+
+    def _streams_of_users_plugin(self):
+        """Said of the plugin itself where it goes wrong: whoever wrote it, or
+        added it, is the one to do something about it."""
+
+        name = self._plugin.module
+
+        try:
+            given = self._plugin.streams(stream_types=[*self._stream_types, "*"])
+        except (Exception, SystemExit) as e:
+            self._log.warning(f"Plugin {name}.py failed", exc_info=True)
+            raise ResolverFailed from BadURLException(failure_txt(name, e))
+
+        streams = {
+            quality: stream
+            for quality, stream in given.items()
+            if stream.shortname() in self._stream_types
+        }
+
+        if not streams:
+            kinds = sorted({type(stream).__name__ for stream in given.values()})
+            said = (
+                f"{name}.py found only what can't be played: {', '.join(kinds)}"
+                if kinds
+                else f"{name}.py found no streams"
+            )
+            self._log.warning(said)
+            raise ResolverFailed from BadURLException(said)
+
+        return streams
+
+    def _streams_of_plugin(self):
         try:
             streams = self._plugin.streams(stream_types=self._stream_types)
         except PluginError as e:
@@ -111,11 +188,6 @@ class StreamlinkResolver(ResolverBase):
         if not streams:
             self._log.debug("Streamlink - no streams found")
             raise NoResolverPlugin
-
-        self._log.debug(f"Streamlink - {len(streams)} stream(s) found")
-
-        streams.pop("best", None)
-        streams.pop("worst", None)
 
         return streams
 
@@ -177,10 +249,7 @@ class StreamlinkResolver(ResolverBase):
                 url=src_stream.substreams[0].url,
                 protocol="hls_proxy",
                 audio_tracks=audio_tracks,
-                session=StreamSessionOpts(
-                    service=self._service_id,
-                    session_headers=HashableDict(self._session.http.headers),
-                ),
+                session=self._session_opts(src_stream.substreams[0]),
             )
 
         protocol = src_stream.shortname()
@@ -196,10 +265,25 @@ class StreamlinkResolver(ResolverBase):
             is_audio_only=is_audio_only,
             language=_stream_media(src_stream, "language"),
             is_original_language=bool(_stream_media(src_stream, "default")),
-            session=StreamSessionOpts(
-                service=self._service_id,
-                session_headers=HashableDict(self._session.http.headers),
-            ),
+            session=self._session_opts(src_stream),
+        )
+
+    @cached_property
+    def _site_cookies(self) -> tuple[StreamCookie, ...]:
+        return cookies_of_session(self._session)
+
+    def _session_opts(self, src_stream) -> StreamSessionOpts:
+        """What the proxy fetches the stream with: the session's headers, and
+        over them those the plugin gave the stream itself, such as the
+        referrer its host asks for."""
+
+        headers = self._session.http.headers.copy()
+        headers.update(src_stream.args.get("headers") or {})
+
+        return StreamSessionOpts(
+            service=self._service_id,
+            session_headers=HashableDict(headers),
+            cookies=self._site_cookies,
         )
 
 

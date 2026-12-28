@@ -925,6 +925,8 @@ class PlaylistBookmarksPage(QWidget):
     def _check_files(self):
         """Ask whether the files not open are there, those not asked yet."""
 
+        paths = {}
+
         for key, entry in self._entries.items():
             path_key = key[0]
 
@@ -936,13 +938,15 @@ class PlaylistBookmarksPage(QWidget):
 
             # asked once: told, or still on its way
             self._found[path_key] = Found.FILE
-            self._checks.check(path_key, entry.uri)
+            paths[path_key] = entry.uri
 
-    def _on_checked(self, path_key, found):
-        if self._found.get(path_key) == found:
+        self._checks.check(paths)
+
+    def _on_checked(self, found):
+        if all(self._found.get(key) == what for key, what in found.items()):
             return
 
-        self._found[path_key] = found
+        self._found.update(found)
 
         self._reload_timer.start()
 

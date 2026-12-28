@@ -1,3 +1,4 @@
+from threading import Lock
 from unittest.mock import Mock
 
 import gridplayer.widgets.video_frame_vlc_hw as vlc_hw_mod
@@ -27,6 +28,8 @@ def test_linux_release_stop_is_not_an_error(monkeypatch):
     player = object.__new__(PlayerProcessSingleVLCHW)
     player.id = "p1"
     player.init_semaphore = Mock()
+    player._is_loading_alone = False
+    player._loading_lock = Lock()
     player.release_callback = Mock()
     player.cmd_send = Mock()
     player.notify_error = Mock()

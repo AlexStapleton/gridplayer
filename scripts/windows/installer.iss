@@ -23,12 +23,24 @@ ArchitecturesAllowed={INNO_ARCH}
 ArchitecturesInstallIn64BitMode={INNO_ARCH}
 SourceDir={APP_SRC}
 ChangesAssociations=yes
+; Qt's own: Windows 10 1809
+MinVersion=10.0.17763
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+; What the version before had and this one may not: an old package's metadata is
+; read as if it were this one's. Never {app} itself, which can hold portable_data.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\libVLC"
+Type: filesandordirs; Name: "{app}\libmpv"
+
 [Files]
-Source: "*"; DestDir: "{app}"; Flags: recursesubdirs;
+; ignoreversion: without it a file whose version is the installed one's is left as
+; it was. GridPlayer.exe, all of the app's code in it, says only X.Y.Z, and
+; libmpv-2.dll says 2.0.0.0 whatever it is.
+Source: "*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion;
 
 [Icons]
 Name: "{group}\{APP_DISP_NAME}"; Filename: "{app}\{APP_NAME}.exe"; AppUserModelID: "{APP_ID}"

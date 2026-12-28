@@ -608,6 +608,18 @@ class TestGoingBackToTheVideosOwnSound:
 
         assert block.video_params.audio_selection == AudioDefault()
 
+    def test_the_pick_stays_where_the_video_is_not_there_either(self, tmp_path):
+        """Their drive is away: both are back another day."""
+
+        block = _block(tmp_path)
+        gone = tmp_path / "gone.mp3"
+        block.video_params.uri = tmp_path / "gone.mp4"
+        block.video_params.audio_selection = AudioExternal(file=gone)
+
+        block.audio._forget_file_that_is_gone()
+
+        assert block.video_params.audio_selection == AudioExternal(file=gone)
+
     def test_the_file_keeps_its_place_in_the_list(self, tmp_path):
         block = _block(tmp_path)
         gone = tmp_path / "gone.mp3"

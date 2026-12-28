@@ -250,7 +250,7 @@ jobs:
           command -v 7z
           . scripts/windows/libmpv_pins.sh
           mkdir -p build/libmpv
-          curl -fsSL -o "build/$LIBMPV_ARCHIVE" "$LIBMPV_URL"
+          curl -fsSL --retry 5 --retry-all-errors -o "build/$LIBMPV_ARCHIVE" "$LIBMPV_URL"
           echo "$LIBMPV_SHA256 *build/$LIBMPV_ARCHIVE" | sha256sum -c -
           7z e -y -obuild/libmpv "build/$LIBMPV_ARCHIVE" libmpv-2.dll > /dev/null
           echo "GP_LIBMPV_PATH=$(cygpath -w "$PWD/build/libmpv/libmpv-2.dll")" >> "$GITHUB_ENV"
@@ -271,7 +271,7 @@ jobs:
           brew install --cask vlc
           . scripts/macos/ffmpeg_pins.sh
           mkdir -p build/ffmpeg
-          curl -fsSL -o build/ffmpeg.zip "$FFMPEG_URL"
+          curl -fsSL --retry 5 --retry-all-errors -o build/ffmpeg.zip "$FFMPEG_URL"
           echo "$FFMPEG_SHA256 *build/ffmpeg.zip" | shasum -a 256 -c -
           unzip -q -o build/ffmpeg.zip -d build/ffmpeg
           echo "$PWD/build/ffmpeg" >> "$GITHUB_PATH"
