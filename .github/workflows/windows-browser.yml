@@ -118,10 +118,10 @@ jobs:
 
           Choose **Settings → Advanced → Performance** for quality profiles. Custom preserves existing settings. Automatic selects a starting profile for UHD 620 or RTX 5070 Ti. Open **Performance** from the player menu for live diagnostics and JSON export. Start with an empty grid to benchmark a local clip.
 
-          **New in 0.10.1** — Optional custom Streamlink plugins are available under Settings → Streaming → Link Resolution. Plugins run Python code with your permissions. They are disabled by default. Only install plugins you trust.
+          **Memory use** — GridPlayer releases Streamlink lookup sessions after redirects and clears unused built-in HLS cache callbacks. Custom plugins and pending cache writes keep their normal behavior.
 
-          **Fixes** — Playlist saves protect the previous file and preserve missing videos. This build improves stream titles, offline messages, resolver fallback, login handling and cleanup when switching quality. Windows fixes include Explorer drag and drop, startup handling, VLC picture filters, deinterlacing and headphone audio data.
+          **Seeking** — The streaming proxy checks byte ranges and lengths before combining video pieces. It retries an inconsistent first range and stops a broken transfer if later pieces are empty or misaligned.
 
-          **Known limitations** — Long-term memory use, hardware performance and the original YouTube 1440p refusal still need testing on the target Windows 11 PCs. [Integration and test results](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/PR_INTEGRATION.md)
+          **Known limitations** — The original YouTube 1440p HTTP 403 remains unresolved. Dual 1440p playback passed with generated media. Hardware performance and long sessions still need testing on Windows 11. [Playback test plan](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/YOUTUBE_1440P.md)
 
           [Benchmark instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/BROWSER_STREAMS.md#run-the-portable-benchmark)"
