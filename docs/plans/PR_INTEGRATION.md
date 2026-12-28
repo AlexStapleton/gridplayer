@@ -46,6 +46,8 @@ MPV's private clean pages rose from 14.6 to 69.7 MiB during the final wait while
 
 The Windows workflow now checks the unpacked portable ZIP for Streamlink metadata, VLC picture adjustment and deinterlacing plugins, and headphone spatial audio data. The pinned VLC 3.0.24 x64 archive matched its SHA-256 and contained all three VLC resources. The dependency lock and browser extra export passed locally.
 
+The [0.10.1 Windows build](https://github.com/AlexStapleton/gridplayer/actions/runs/52337541149) passed packaged VLC and MPV playback and Edge discovery. The [published ZIP](https://github.com/AlexStapleton/gridplayer/releases/tag/v0.10.1-windows) passed archive validation and matched the published SHA-256. It contains the VLC filters, headphone data and Streamlink metadata.
+
 ## Remaining work
 
 - [ ] Check the installer separately, including a same-version upgrade and preservation of portable data.
