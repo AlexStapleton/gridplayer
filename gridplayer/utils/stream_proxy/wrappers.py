@@ -141,17 +141,19 @@ class HTTPStreamProxy(HTTPStream):
 
         self._res = self._fetch_piece(start)
 
-        whole = _whole_size(self._res)
+        bounds = _piece_bounds(self._res, start)
 
         # not a piece of a file of known size: as it came
-        if whole is None:
+        if bounds is None:
             return self._res.iter_content(CHUNK_SIZE)
+
+        end, whole = bounds
 
         _answer_to_the_end(self._res, start, whole, is_ranged=asked is not None)
 
-        return self._read_pieces(start, whole)
+        return self._read_pieces(start, end, whole)
 
-    def _read_pieces(self, start: int, whole: int) -> Iterator[bytes]:
+    def _read_pieces(self, start: int, end: int, whole: int) -> Iterator[bytes]:
         response, at = self._res, start
         source = self
         validator = response.headers.get("ETag")
@@ -160,25 +162,31 @@ class HTTPStreamProxy(HTTPStream):
             with response:
                 for data in response.iter_content(CHUNK_SIZE):
                     at += len(data)
+                    if at > end + 1:
+                        raise OSError(f"Piece exceeded byte {end}")
                     yield data
 
+            if at != end + 1:
+                raise OSError(f"Piece ended at {at} instead of {end + 1}")
             if at >= whole:
                 return
 
             # read on a thread of its own, which stops on an OSError only
             try:
                 source, response = source._next_piece(at)
+                bounds = _piece_bounds(response, at)
             except StreamError as err:
                 self.piece_error = err
                 raise OSError(f"Next piece at {at}: {failure_txt(err)}") from err
 
             if (
-                _piece_start(response) != at
-                or _whole_size(response) != whole
+                bounds is None
+                or bounds[1] != whole
                 or (validator and response.headers.get("ETag", validator) != validator)
             ):
                 response.close()
                 raise OSError(f"Asked for a piece at {at}, given another")
+            end = bounds[0]
 
     def _next_piece(self, at):
         try:
@@ -882,18 +890,22 @@ def _content_range(response: Response) -> re.Match | None:
     return _CONTENT_RANGE.fullmatch(response.headers.get("Content-Range", "").strip())
 
 
-def _whole_size(response: Response) -> int | None:
-    """How big the file is that a piece is of, if it's a piece."""
-
+def _piece_bounds(response: Response, expected: int) -> tuple[int, int] | None:
+    """Validate the upstream range before advertising a continuous file."""
     match = _content_range(response)
+    if not match:
+        return None
 
-    return int(match[3]) if match else None
-
-
-def _piece_start(response: Response) -> int | None:
-    match = _content_range(response)
-
-    return int(match[1]) if match else None
+    start, end, total = map(int, match.groups())
+    length = response.headers.get("Content-Length")
+    if (
+        start != expected
+        or not start <= end < total
+        or (length is not None and length != str(end - start + 1))
+    ):
+        response.close()
+        raise StreamError(f"Inconsistent byte range at {expected}")
+    return end, total
 
 
 def _answer_to_the_end(response: Response, start: int, whole: int, is_ranged: bool):

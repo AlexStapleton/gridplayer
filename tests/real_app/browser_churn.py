@@ -40,6 +40,19 @@ def _usage():
     return data
 
 
+def _lookup_objects():
+    # Count without retaining the objects or importing new plugins in the test.
+    from streamlink import Streamlink
+    from streamlink.cache import Cache
+
+    counts = {Streamlink: 0, Cache: 0}
+    for obj in gc.get_objects():
+        kind = type(obj)
+        if kind is Streamlink or kind is Cache:
+            counts[kind] += 1
+    return {kind.__name__: count for kind, count in counts.items()}
+
+
 def _browser_children():
     for child in psutil.Process().children(recursive=True):
         try:
@@ -106,6 +119,10 @@ def scenario(d):
             "reloaded",
             timeout=40,
         )
+        # Drivers return the previous sample and request a new one asynchronously.
+        tile.video_driver.video_driver.playback_stats()
+        d.pump(0.1)
+        stats = tile.video_driver.video_driver.playback_stats()
         closed_tiles.add(tile)
         d.act(tile, "Close")
         d.wait_until(lambda: len(d.cells) == 1, "tile closed")
@@ -121,7 +138,13 @@ def scenario(d):
         )
         d.wait_until(lambda t=tile: sip.isdeleted(t), "closed widget deleted")
         del tile, previous
-        sample = {**_usage(), "cycle": cycle}
+        sample = {
+            **_usage(),
+            "cycle": cycle,
+            "decoder": stats.decoder,
+            "dropped": stats.dropped,
+            "cache_seconds": stats.cache_seconds,
+        }
         if cycle % 10 == 0 or cycle == cycles:
             started = time.monotonic()
             d.pump(1)
@@ -139,6 +162,7 @@ def scenario(d):
             d.pump(0.3)
             sample["settled"] = _usage()
             sample["retained_tiles"] = len(closed_tiles)
+            sample["lookup_objects"] = _lookup_objects()
             d.check("no retained tile wrappers", not closed_tiles)
             proxy = d.player._managers_inst["stream_proxy"]._stream_proxy
             if proxy:

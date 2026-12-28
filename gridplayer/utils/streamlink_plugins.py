@@ -131,6 +131,13 @@ def session_with_plugins() -> "Streamlink":
     session = Streamlink(plugins_builtin=False)
     session.plugins = table
 
+    # Streamlink 8 caches resolve_url on the class, keeping a whole session
+    # (headers and cookies included) for each successful redirect. Bind the
+    # original method to this one-shot session so recursive lookups use it too.
+    lookup = Streamlink.resolve_url
+    if hasattr(lookup, "cache_info") and hasattr(lookup, "__wrapped__"):
+        session.resolve_url = lookup.__wrapped__.__get__(session)
+
     return session
 
 

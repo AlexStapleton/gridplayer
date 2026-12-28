@@ -52,6 +52,25 @@ class HostHandler(BaseHTTPRequestHandler):
         end = min(int(end), len(BODY) - 1) if end else len(BODY) - 1
 
         total = self.server.new_size if self.path == "/fresh.mp4" else len(BODY)
+        if len(self.server.asked) == self.server.bad_piece:
+            if self.server.bad_reply.startswith("chunked"):
+                self.send_response(HTTPStatus.PARTIAL_CONTENT)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                if self.server.bad_reply == "chunked-long":
+                    self.wfile.write(b"3e9\r\n" + b"x" * 1001 + b"\r\n")
+                self.wfile.write(b"0\r\n\r\n")
+                return
+            if self.server.bad_reply == "wrong-offset":
+                start, end = 0, end - start
+            else:
+                self._send(
+                    HTTPStatus.PARTIAL_CONTENT,
+                    b"",
+                    {"Content-Range": f"bytes {start}-{end}/{total}"},
+                )
+                return
         self._send(
             HTTPStatus.PARTIAL_CONTENT,
             BODY[start : end + 1],
@@ -84,6 +103,7 @@ def host(serving):
     server.refuses_after = len(BODY)
     server.refuse_fresh = False
     server.new_size = len(BODY)
+    server.bad_piece = None
 
     return serving(server)
 
@@ -244,3 +264,25 @@ def test_renewed_piece_session_belongs_to_original_tile(host, serving):
     assert len(playback.sessions) == 2
     assert playback.sessions == proxy._sessions.keys()
     proxy.release_stream(url)
+
+
+@pytest.mark.parametrize("bad_reply", ["wrong-offset", "empty"])
+def test_inconsistent_first_piece_retries_the_requested_offset(host, proxy, bad_reply):
+    host.bad_piece = 1
+    host.bad_reply = bad_reply
+    response = _get(_relayed(host, proxy), "bytes=123-")
+    assert response.content == BODY[123:]
+    assert host.asked[:2] == ["bytes=123-1122"] * 2
+
+
+@pytest.mark.parametrize(
+    "bad_reply", ["wrong-offset", "empty", "chunked-empty", "chunked-long"]
+)
+def test_inconsistent_later_piece_stops_without_looping(host, proxy, bad_reply):
+    host.bad_piece = 2
+    host.bad_reply = bad_reply
+    url = _relayed(host, proxy)
+    with pytest.raises(requests.exceptions.ChunkedEncodingError):
+        _get(url, "bytes=123-")
+    assert len(host.asked) == 2
+    assert _get(url, "bytes=456-").content == BODY[456:]

@@ -5,7 +5,8 @@
 - [x] Move the fork's development branch to [main](https://github.com/AlexStapleton/gridplayer/tree/main), update Windows builds and keep `master` aligned with upstream.
 - [x] Verify and close PRs 1–5 as superseded by the 0.10.1 integration.
 - [x] Confirm GitHub defaults to `main`, serves the enhanced README and [builds the Windows package](https://github.com/AlexStapleton/gridplayer/actions/runs/52341553982) without publishing a release.
-- [ ] Check Streamlink session retention on redirects and repeat extended browser and direct playback runs. Record private memory, decoder buffers, handles and retained objects separately.
+- [x] Fix redirected Streamlink session retention and unused HLS cache retention. Record [Linux playback measurements and counter limitations](plans/BROWSER_STREAMS.md#0110-reload-results).
+- [x] [Validate byte ranges during seeks](plans/YOUTUBE_1440P.md#4-validate-byte-ranges-during-seeks) and retest split video and audio renewal with an active neighboring tile.
 - [ ] Recheck dual 1440p startup and seeking on the Ryzen desktop, then compare the hardware benchmark on both Windows 11 machines.
 - [ ] Use measured dropped frames and decoder usage to tune Auto quality. Preserve explicit stream choices.
 
@@ -68,7 +69,8 @@ The [implementation tracker](plans/BROWSER_STREAMS.md#phase-progress) records wh
 - [x] Compare [settled memory during repeated reloads](plans/BROWSER_STREAMS.md#reload-memory-checks) with and without browser discovery on Linux. Release closed tiles’ proxy resources and verify Qt widget deletion.
 - [x] Run [50 browser cycles per player](plans/BROWSER_STREAMS.md#extended-browser-runs) with final 15-second readings and checks for retained tiles and proxy registrations.
 - [x] Compare private memory against the neighboring video alone and [remove cached sessions for directly matched Streamlink URLs](plans/BROWSER_STREAMS.md#streamlink-retention-and-memory-controls).
-- [ ] Repeat long runs with one driver at a time after the Streamlink change. Check anonymous memory, redirect handling and remaining cache objects.
+- [x] Repeat 50 cycles per driver and source separately after the Streamlink changes. Check anonymous memory, redirect handling and remaining cache objects.
+- [ ] Investigate Direct memory fluctuations with native allocation profiling and a time-matched neighboring video control.
 - [ ] Repeat 100-cycle direct and browser runs on Windows 11 with hardware decoding. Check private memory, GPU memory and handles after idle periods.
 - [ ] Run extended live grids on both Windows machines before adjusting timeout or retry defaults.
 

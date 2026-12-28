@@ -1,3 +1,4 @@
+import atexit
 import logging
 from functools import cached_property
 
@@ -35,14 +36,29 @@ from gridplayer.utils.url_resolve.stream_detect import (
 
 
 def _lookup(session: Streamlink, url: str):
-    # Streamlink 8 caches resolve_url on the class, retaining each successful
-    # session and its headers. Match normal web URLs directly. Let Streamlink
-    # handle redirects and schemes that need normalization as before.
+    # Match normal web URLs directly. Let Streamlink handle redirects and
+    # schemes that need normalization.
     if url.startswith(("https://", "http://")):
         match = session.plugins.match_url(url)
         if match:
             return *match, url
     return session.resolve_url(url)
+
+
+def _release_hls_cache(plugin):
+    # Streamlink 8 registers a bound save method for every plugin instance.
+    # The built-in HLS lookup is finished. Leave any pending writes alone.
+    if type(plugin).__module__ != "streamlink.plugins.hls" or is_user_plugin(
+        type(plugin)
+    ):
+        return
+    cache = getattr(plugin, "cache", None)
+    save = getattr(cache, "_save", None)
+    if (
+        getattr(save, "__self__", None) is cache
+        and getattr(cache, "_dirty", None) is False
+    ):
+        atexit.unregister(save)
 
 
 class StreamlinkResolver(ResolverBase):
@@ -54,6 +70,7 @@ class StreamlinkResolver(ResolverBase):
             # a plugin miss, without instantiating an unused cached property.
             if session := self.__dict__.get("_session"):
                 session.http.close()
+            _release_hls_cache(self.__dict__.get("_plugin"))
 
     @property
     def title(self):

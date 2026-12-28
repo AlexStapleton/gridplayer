@@ -82,7 +82,7 @@ Every checkpoint after collection showed zero retained tile wrappers, zero proxy
 
 The neighboring clip alone advanced for 260 seconds on MPV and 265 seconds on VLC. Both ran concurrently. MPV ended near 100 MiB USS and VLC near 95 MiB. A separate 30-cycle VLC run with one-second measurements showed why USS alone is insufficient. During the final wait, USS rose from 199.9 to 208.4 MiB while resident memory stayed at 273.5 MiB. Private file-backed mappings rose from 13.0 to 21.4 MiB. Shared library pages can become private as other processes exit. This explains the later observation. The precise breakdown of the original 34.6 MiB increase is unknown.
 
-The object counts revealed a separate issue in Streamlink 8. Its URL lookup cache can hold up to 128 results, including their sessions. Playwright HLS discovery checked the same URL twice, once to choose a resolver and again to resolve it. The local change delegates directly to the Streamlink resolver and uses its public plugin matcher for matching HTTP and HTTPS links. Redirects and links requiring normalization still use Streamlink’s standard resolver and cache. Relay sessions skip loading the plugin registry.
+The object counts revealed a separate issue in Streamlink 8. Its URL lookup cache can hold up to 128 results, including their sessions. Playwright HLS discovery checked the same URL twice, once to choose a resolver and again to resolve it. The local change delegates directly to the Streamlink resolver and uses its public plugin matcher for matching HTTP and HTTPS links. In 0.10.1, redirects and links requiring normalization still use Streamlink’s standard resolver and cache. Relay sessions skip loading the plugin registry.
 
 An eight-cycle VLC comparison counted live Python objects after collection at cycles 2 and 8. Each cycle opened and reloaded the browser tile, then closed it.
 
@@ -93,9 +93,43 @@ An eight-cycle VLC comparison counted live Python objects after collection at cy
 | Plugin matcher objects | +5,688 | 0 |
 | Player anonymous resident memory | +12.0 MiB | −7.5 MiB |
 
-The object counts directly test retention. Memory varies with decoder buffers and other processes. Streamlink still registers small cache objects for saving at process exit, with 12 additional objects in each run. GridPlayer also keeps up to ten recent closes for reopening. Repeat the longer runs after the change before drawing conclusions about long-term memory use.
+The earlier eight-cycle runs both retained 12 additional Streamlink cache objects. GridPlayer also keeps up to ten recent closes for reopening.
+
+**0.11.0 investigation.** A loopback HTTP host redirected 50 distinct page paths to one live HLS playlist. Each trial used a fresh resolver, completed resolution and dropped the resolver. After garbage collection, weak references showed the following with Streamlink 8.6.3.
+
+| Version | Surviving lookup sessions | Surviving plugin caches | URL cache entries |
+| --- | --- | --- | --- |
+| Before (147371a9) | 50 | 50 | 100 |
+| 0.11.0 | 0 | 0 | 0 |
+
+Two independent references kept objects alive. Streamlink's class-level URL cache held sessions through redirects, including their request headers. GridPlayer now binds the uncached lookup method to its one-shot sessions when available. Streamlink also registered a save callback for each plugin cache at process exit. GridPlayer unregisters that callback only for a completed built-in HLS lookup with a clean cache. Missing internal attributes leave Streamlink's default behavior intact. The [regression tests](../../tests/test_resolver_streamlink_lookup.py) cover redirect headers, successful and failed HLS lookups, pending writes and custom plugins. Recheck both hooks on Streamlink upgrades.
 
 For the control, set `GP_CHURN_SOURCE=neighbor` and `GP_CHURN_SECONDS` to the length of the comparison in seconds. For the browser run, set `GP_CHURN_FINAL_IDLE=30` to record the final wait once per second. Linux samples include main-process RSS, anonymous, private clean and private dirty memory where available. Run each driver separately for stable memory comparisons.
+
+#### 0.11.0 reload results
+
+Run the four combinations one at a time from the repository root, with the real-app test dependencies installed. Export `REAL_APP_VIDEO_DRIVER` as `mpv_sw` or `vlc_sw_sp` and `GP_CHURN_SOURCE` as `browser` or `direct`. On Linux, allow direct loopback traffic. The MPV browser run overlapped the unit suite, so timing and shared library usage may vary.
+
+```bash
+GP_CHURN_CYCLES=50 GP_CHURN_FINAL_IDLE=15 REAL_APP_HANG_S=650 \
+  python -m tests.real_app.run tests/real_app/browser_churn.py \
+  --out "build/memory11-${REAL_APP_VIDEO_DRIVER}-${GP_CHURN_SOURCE}"
+```
+
+Each memory cell shows process-tree USS / player anonymous resident memory in MiB. Cycle 10 and the final reading include test-only garbage collection. The one-second reading at cycle 50 precedes collection. File descriptor counts were constant across all five settled checkpoints per run.
+
+| Playback | Cycle 10 | Cycle 50 after 1 s | Cycle 50 after 15 s and collection | File descriptors |
+| --- | --- | --- | --- | --- |
+| MPV browser | 272.4 / 211.3 | 293.7 / 232.5 | 274.7 / 213.6 | 19 |
+| MPV direct | 189.7 / 128.8 | 216.2 / 155.3 | 217.7 / 156.7 | 17 |
+| VLC browser | 243.1 / 179.3 | 256.8 / 193.0 | 247.8 / 184.0 | 19 |
+| VLC direct | 201.0 / 137.4 | 233.6 / 170.0 | 226.9 / 163.3 | 17 |
+
+All 200 cycles passed the neighboring video, browser shutdown and widget deletion checks. Every settled checkpoint had zero retained tile wrappers, proxy registrations, Streamlink sessions and Streamlink cache objects. Anonymous memory on Direct still grew by 27.9 MiB on MPV and 25.9 MiB on VLC between cycles 10 and 50.
+
+A 100-cycle MPV Direct repeat passed with 17 file descriptors and zero tracked objects at every checkpoint. Anonymous memory varied from 131.6 to 181.7 MiB across settled checkpoints and fell from 166.9 at cycle 10 to 152.0 at cycle 100. USS fell from 228.0 to 213.1 MiB. The shorter run's increase did not persist consistently. These measurements do not establish a memory ceiling.
+
+The first MPV browser run queried asynchronous stats too early. The test now requests stats, pumps events for 100 ms and reads the previous sample before closing. MPV reported software decoding and 9.5–29.6 seconds of demuxer cache in a three-cycle browser repeat and 15.6–29.6 seconds in the 100-cycle Direct repeat. This measures buffered time, not allocated bytes. VLC reported dropped frames only. Windows hardware decoding and GPU memory remain untested.
 
 ### Phase 2 playback comparison
 

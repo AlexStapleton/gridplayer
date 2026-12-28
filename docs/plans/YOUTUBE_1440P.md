@@ -29,6 +29,16 @@ The [startup report](BROWSER_STREAMS.md#youtube-startup-refusal-at-1440p) shows 
 - [x] Add a real-app run with default automatic retries enabled. Check the request order across reloads, cancellation during renewal and the final error when every option fails. Run the [test matrix](#test-matrix) and retain the existing seek and audio checks.
 - [ ] Record [Windows results](#windows-11-validation) for the Ryzen desktop first and the T490 separately. Keep any unresolved real-source failure open even if all simulated cases pass.
 
+### 4. Validate byte ranges during seeks
+
+**0.11.0.** The previous proxy could receive a first piece starting at byte zero and advertise it to MPV as starting at byte 123. An empty piece could also repeat the same offset. Both were reproduced with a loopback server. These cases require a partial response and do not explain the Windows startup 403.
+
+- [x] Validate the start, end, total and declared length before rewriting a known-size partial response. Use the existing retry budget for an inconsistent first range. Keep normal full-file responses and bounded range requests on their existing paths.
+- [x] Check the received byte count even without Content-Length. Stop an inconsistent transfer before fetching another piece. Verify that a later seek still returns the exact bytes in [the proxy tests](../../tests/test_stream_proxy_pieces.py).
+- [x] Repeat [split-track seek renewal](../../tests/real_app/seek_renewal.py) with a neighboring MPV tile. Run with `python -m tests.real_app.run tests/real_app/seek_renewal.py --out build/seek-renewal`.
+
+Local verification passed 345 focused tests and all five generated dual 1440p scenarios on Linux software MPV. After adding chunked body length checks, the split-track seek and dual 1440p renewal scenarios passed again.
+
 ## Test matrix
 
 | Test | Required evidence |
