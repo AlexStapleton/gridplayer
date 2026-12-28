@@ -561,6 +561,7 @@ def test_startup_refusal_keeps_preference_and_caps_only_this_load(
     stream = block.stream
     assert stream.try_startup_alternative()
     assert stream.refused_height == 1440
+    assert "trying lower quality height=1080" in caplog.text
     assert stream.refused_track == "video"
     assert "secret" not in caplog.text
     assert stream.quality_playing == "1080p"
@@ -690,3 +691,20 @@ def test_pressure_scans_available_heights_once_per_load(mocker):
     for _ in range(3):
         stream._sample_pressure()
     assert stream.pressure_limit == 360
+
+
+def test_interactive_retry_is_one_time_and_page_scoped(mocker):
+    from gridplayer.params.static import URLResolver
+
+    block = _block(mocker)
+    stream = block.stream
+    page = str(block.video_params.uri)
+    stream.retry_with(URLResolver.BROWSER, True)
+    stream.begin_resolution(page)
+    assert stream.forced == URLResolver.BROWSER
+    assert stream.interactive
+    stream.begin_resolution(page)
+    assert not stream.interactive
+    stream.retry_with(URLResolver.BROWSER, True)
+    stream.begin_resolution("https://other.example/")
+    assert not stream.interactive

@@ -77,6 +77,7 @@ class StreamControl(VideoBlockPart):
         self.refused_format = None
         self.pending_resolver = None
         self.forced = None
+        self.interactive = False
         self.attempts = []
         self.transport = ""
         self.rule_number = None
@@ -179,8 +180,9 @@ class StreamControl(VideoBlockPart):
         self._pending_auto = None
         self.transport = ""
         self.forced = None
+        self.interactive = False
         if self.pending_resolver and self.pending_resolver[0] == page:
-            self.forced = self.pending_resolver[1]
+            _, self.forced, self.interactive = self.pending_resolver
         self.pending_resolver = None
         self.rule_number = None
         if not self.forced and page.startswith(("http://", "https://")):
@@ -247,10 +249,17 @@ class StreamControl(VideoBlockPart):
             or block.is_closing
             or block.is_stopped
             or self.transport not in {"http", "http_hls"}
-            or self._startup_limit
         ):
             return False
         failure = self.proxy_failure()
+        if self._startup_limit:
+            if failure is not None and failure.status == 403:
+                block._log.warning(
+                    "YouTube lower fallback HTTP 403 lookup=%d height=%s",
+                    self.lookup_number,
+                    self.ladder.height_of(self._quality_playing),
+                )
+            return False
         if failure is None or failure.status != 403:
             return False
 
@@ -299,6 +308,11 @@ class StreamControl(VideoBlockPart):
                 (h for h in ladder.heights if h < self.refused_height), default=0
             )
             if not lower:
+                block._log.warning(
+                    "YouTube lookup=%d no lower video height (%s)",
+                    self.lookup_number,
+                    self.renewal_result,
+                )
                 return False
             self._startup_limit = lower
             self._alternate_quality = None
@@ -309,6 +323,13 @@ class StreamControl(VideoBlockPart):
         block.reset(is_link_kept=True)
         block.status.last_error = None
         self.load_quality(wanted)
+        block._log.warning(
+            "YouTube lookup=%d trying %s height=%s (%s)",
+            self.lookup_number,
+            "alternate encoding" if alternate else "lower quality",
+            ladder.height_of(self._quality_playing),
+            self.renewal_result,
+        )
         return True
 
     def try_next_feed(self):
@@ -334,18 +355,18 @@ class StreamControl(VideoBlockPart):
         )
         self._pending_auto = (page, self._alternates[0], self._alternates[1:])
         if self.forced == URLResolver.BROWSER:
-            self.pending_resolver = (page, self.forced)
+            self.pending_resolver = (page, self.forced, False)
         block.reload()
         return True
 
-    def retry_with(self, resolver):
+    def retry_with(self, resolver, interactive=False):
         page = str(self._block.video_params.uri)
         if not page.startswith(("http://", "https://")):
             return
         self.selected_feed = ""
         self.browser_feeds = ()
         self.browser_feed = ""
-        self.pending_resolver = (page, URLResolver(resolver))
+        self.pending_resolver = (page, URLResolver(resolver), interactive)
         self._block.reload()
 
     def trusted_host(self):
@@ -474,7 +495,11 @@ class StreamControl(VideoBlockPart):
             self._pressure = QualityPressure()
             self.selected_feed = key
             if self.forced == URLResolver.BROWSER:
-                self.pending_resolver = (str(self._block.video_params.uri), self.forced)
+                self.pending_resolver = (
+                    str(self._block.video_params.uri),
+                    self.forced,
+                    False,
+                )
             self._block.reload()
 
     def quality_detail(self) -> str:

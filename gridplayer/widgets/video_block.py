@@ -2534,7 +2534,11 @@ class VideoBlock(QWidget):
             uri = str(self.video_params.uri)
             if self.stream.forced:
                 self.url_resolver.resolve(
-                    uri, self._item_headers, feed, self.stream.forced
+                    uri,
+                    self._item_headers,
+                    feed,
+                    self.stream.forced,
+                    self.stream.interactive,
                 )
             elif feed:
                 self.url_resolver.resolve(uri, self._item_headers, feed)

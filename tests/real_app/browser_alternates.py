@@ -16,8 +16,17 @@ def scenario(d):
         def do_GET(self):
             if self.path == "/compare":
                 pages.append(True)
+                body = b"""<body><script>
+                    fetch('/preview.m3u8').then(() => setTimeout(() => {
+                        const player = document.createElement('iframe')
+                        player.src = '/player'
+                        document.body.appendChild(player)
+                    }, 1200))
+                </script>"""
+                mime = "text/html"
+            elif self.path == "/player":
                 body = b"""<script>
-                    fetch('/preview.m3u8').then(()=>fetch('/bad/live.m3u8')).then(()=>fetch('/good/live.m3u8')).then(()=>fetch('/master.m3u8'))
+                    fetch('/bad/live.m3u8').then(()=>fetch('/good/live.m3u8')).then(()=>fetch('/master.m3u8'))
                 </script>"""
                 mime = "text/html"
             elif self.path == "/preview.m3u8":

@@ -388,3 +388,76 @@ def test_unmatched_streamlink_url_preserves_redirect_resolution(mocker):
     session.resolve_url.return_value = ("hls", object, MEDIA)
     assert resolver_streamlink._lookup(session, PAGE) == ("hls", object, MEDIA)
     session.resolve_url.assert_called_once_with(PAGE)
+
+
+def test_delayed_player_after_preview(monkeypatch):
+    page = Mock()
+    context = Mock(new_page=AsyncMock(return_value=page))
+    chromium = Mock(new_context=AsyncMock(return_value=context))
+    ticks = 0
+
+    async def navigate(*args, **kwargs):
+        page.on.call_args.args[1](_response(PAGE + "/preview.m3u8", "audio/mpegurl"))
+
+    async def tick(seconds):
+        nonlocal ticks
+        ticks += 1
+        if ticks == 12:
+            page.on.call_args.args[1](_response(MEDIA, "audio/mpegurl"))
+
+    page.goto = navigate
+    monkeypatch.setattr(asyncio, "sleep", tick)
+    results = asyncio.run(browser._observe(chromium, PAGE, Mock(user_agent=""), Mock()))
+    assert results[0][0] == MEDIA
+    assert ticks < 30
+
+
+@pytest.mark.parametrize(
+    ("status", "frames", "reason"),
+    [
+        (403, 1, "Page access denied"),
+        (404, 1, "Page HTTP error"),
+        (200, 1, "No media found"),
+        (200, 2, "No media in frames"),
+    ],
+)
+def test_discovery_reports_page_and_frame_failures(monkeypatch, status, frames, reason):
+    import json
+
+    from gridplayer.dialogs.playback_stats import safe_report
+
+    page = Mock(
+        frames=[Mock()] * frames,
+        goto=AsyncMock(return_value=Mock(status=status)),
+    )
+    context = Mock(new_page=AsyncMock(return_value=page))
+    chromium = Mock(new_context=AsyncMock(return_value=context))
+    monkeypatch.setattr(browser, "DISCOVERY_SECONDS", 0.5)
+    with pytest.raises(NoResolverPlugin) as exc:
+        asyncio.run(browser._observe(chromium, PAGE, Mock(user_agent=""), Mock()))
+    assert str(exc.value) == reason
+    assert json.loads(safe_report({"fallback": reason, "url": MEDIA})) == {
+        "fallback": reason,
+        "attempts": [],
+    }
+
+
+def test_visible_browser_only_on_explicit_interactive_retry(mocker, monkeypatch):
+    driver = AsyncMock()
+    manager = AsyncMock()
+    manager.__aenter__.return_value = driver
+    monkeypatch.setitem(
+        sys.modules,
+        "playwright.async_api",
+        SimpleNamespace(Error=RuntimeError, async_playwright=lambda: manager),
+    )
+    mocker.patch.object(
+        browser, "network_opts", return_value=Mock(proxy="", use_env=True)
+    )
+    mocker.patch.object(browser, "_observe", return_value=[])
+    worker = url_resolve.VideoURLResolverWorker()
+    worker.resolve(PAGE, forced=URLResolver.BROWSER, interactive=True)
+    assert driver.chromium.launch.call_args.kwargs["headless"] is False
+    url_resolve.resolve_url(PAGE, forced=URLResolver.BROWSER)
+    assert driver.chromium.launch.call_args.kwargs["headless"] is True
+    assert manager.__aexit__.await_count == 2

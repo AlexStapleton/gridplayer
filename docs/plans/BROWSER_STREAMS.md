@@ -14,6 +14,20 @@ The fork keeps GridPlayer's existing URL resolution, streaming proxy and playbac
 
 **Evidence from 0.9.0** — The log shows 14 attempts ending with yt-dlp reporting an unsupported URL and Direct receiving HTML. Loading a copy of the supplied settings locally selected Playwright → yt-dlp → Direct for the reported page. The saved host rule matched and Streamlink for HLS was off. The log does not establish whether Playwright ran on Windows, whether Edge launched or whether any media was detected.
 
+#### Delayed embedded players after 0.11.0
+
+The Wild–Golden Knights watch page returned HTTP 403 to a cloud request for the page itself. The Windows response, resolver order and presence of playable media remain unknown. A denial before page load is separate from the media server refusing a playlist or segment.
+
+A [local regression scenario](../../tests/real_app/browser_alternates.py) requests a preview and creates an iframe 1.2 seconds later. The original 0.6-second collection window missed the later feed in a controlled resolver test. Version 0.11.1 allows up to three seconds after the first candidate when only a preview named in the URL or a nonpreferred type has appeared. The original overall observation timeout still applies. Both MPV and VLC found the delayed sources, rejected an incompatible feed and played the local live stream. A manual feed choice stayed fixed.
+
+New report categories distinguish browser launch failure, top-level page access denial (401 or 403), other page HTTP errors and no recognized media while child frames were present. Frame presence alone cannot establish that a player loaded. No clicks, sign-ins or additional page requests are automated.
+
+#### Click-to-play investigation
+
+The 0.11.0 Windows report confirms the watch page needs a Play click. The saved host rule selects Playwright first. In the supplied log eight attempts finished with an unsupported URL from yt-dlp and HTML from Direct. That log level could not distinguish browser launch failure from a page waiting for input.
+
+The 0.11.1 **Retry With → Playwright (click Play in browser)** action opens an isolated window for up to 45 seconds of observation. Press Play on the trusted page yourself. Discovery ends once a preferred non-preview feed settles, or on timeout, close or cancellation. A saved rule, a normal retry and proxy renewal stay headless. Each retry uses a fresh context. Downloads are disabled. Browser-only, protected or session-bound playback can still fail. The original site remains unverified.
+
 #### Collect evidence
 
 - [ ] On the same Windows installation, copy **Playback Statistics → Copy report** after a normal failure, then again after **Retry With → Playwright**. Keep the decoder and HLS settings unchanged. Record the build and compare `rule`, `attempts`, `fallback`, `reason`, `candidates` and `transport`. A missing candidate count means unknown.

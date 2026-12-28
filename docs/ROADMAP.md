@@ -1,5 +1,11 @@
 # Roadmap
 
+## 0.11.1 browser discovery and diagnostics
+
+- [x] Add [one-time interactive Playwright retry](plans/BROWSER_STREAMS.md#click-to-play-investigation) and [YouTube fallback logging](plans/YOUTUBE_1440P.md#windows-0110-follow-up).
+- [x] Reproduce and fix [delayed embedded discovery](plans/BROWSER_STREAMS.md#delayed-embedded-players-after-0110) after an early preview on a local fixture.
+- [ ] Compare the Windows watch-page report with **Retry With → Playwright** and normal Edge playback. Confirm the failing stage before attributing it to timing.
+
 ## 0.11.0 stability and performance
 
 - [x] Move the fork's development branch to [main](https://github.com/AlexStapleton/gridplayer/tree/main), update Windows builds and keep `master` aligned with upstream.

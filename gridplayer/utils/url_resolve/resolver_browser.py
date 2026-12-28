@@ -30,6 +30,7 @@ from gridplayer.utils.url_resolve.static import (
 # A grid can open many pages at once, each on its own resolver thread.
 _slot = threading.BoundedSemaphore(1)
 DISCOVERY_SECONDS = 12
+INTERACTIVE_SECONDS = 45
 
 
 def _web(url):
@@ -114,16 +115,29 @@ async def _read_file_details(page, found, details):
 
 
 async def _observe(
-    browser, url, opts, check, preferred=BrowserMedia.AUTO, details=None
+    browser,
+    url,
+    opts,
+    check,
+    preferred=BrowserMedia.AUTO,
+    details=None,
+    interactive=False,
 ):
+    # Leave time for metadata reads inside the outer discovery timeout.
+    loop = asyncio.get_running_loop()
+    deadline = (
+        loop.time() + (INTERACTIVE_SECONDS if interactive else DISCOVERY_SECONDS) - 0.7
+    )
     context = await browser.new_context(
         user_agent=opts.user_agent or None, accept_downloads=False
     )
     page = await context.new_page()
     found = {}
     manifests = {}
+    preferred_seen = False
 
     def observe(response):
+        nonlocal preferred_seen
         kind = _kind(response)
         if kind and len(found) < 16:
             headers = response.request.headers
@@ -134,6 +148,12 @@ async def _observe(
                 if k in headers
             }
             found.setdefault(response.url, (kind, safe))
+            if (
+                not preferred_seen
+                and (preferred == BrowserMedia.AUTO or kind == preferred.value)
+                and not feed_info(response.url, kind).preview
+            ):
+                preferred_seen = True
             if details is not None and kind != "file" and len(manifests) < 8:
                 size = response.headers.get("content-length", "")
                 if (
@@ -155,19 +175,37 @@ async def _observe(
         while not navigation.done():
             await asyncio.wait({navigation}, timeout=0.1)
             check()
-        await navigation
+        document = await navigation
+        if document is not None and document.status in (401, 403):
+            raise NoResolverPlugin("Page access denied")
+        if document is not None and document.status >= 400:
+            raise NoResolverPlugin("Page HTTP error")
     finally:
         if not navigation.done():
             navigation.cancel()
             await asyncio.gather(navigation, return_exceptions=True)
-    while not found:
+    while not found or (interactive and not preferred_seen):
         check()
+        if interactive and page.is_closed():
+            raise NoResolverPlugin("Browser closed")
+        if found and loop.time() >= deadline:
+            break
+        if loop.time() >= deadline:
+            reason = "No media in frames" if len(page.frames) > 1 else "No media found"
+            raise NoResolverPlugin(reason)
         await asyncio.sleep(0.1)
 
-    # Allow a second feed to appear even when the preferred type arrived
-    # first. Keep the browser lifetime independent of the number of feeds.
-    for _ in range(6):
+    # A short preview can arrive before an embedded player is even mounted.
+    # Give it up to three seconds, keeping the usual six ticks for a real feed.
+    settled = 0
+    for _ in range(30):
         check()
+        if loop.time() >= deadline:
+            break
+        if preferred_seen:
+            settled += 1
+            if settled > 6:
+                break
         await asyncio.sleep(0.1)
     check()
 
@@ -189,7 +227,7 @@ async def _observe(
     return sorted(found.items(), key=priority)
 
 
-async def _discover(url, check, details=None):
+async def _discover(url, check, details=None, interactive=False):
     try:
         from playwright.async_api import Error, async_playwright
     except ImportError:
@@ -197,7 +235,7 @@ async def _discover(url, check, details=None):
 
     opts = network_opts()
     preferred = Settings().get("streaming/browser_media")
-    launch = {}
+    launch = {"headless": not interactive}
     if (
         sys.platform == "win32"
         and getattr(sys, "frozen", False)
@@ -208,6 +246,7 @@ async def _discover(url, check, details=None):
         launch["proxy"] = {"server": opts.proxy}
     elif not opts.use_env:
         launch["args"] = ["--no-proxy-server"]
+    stage = "Browser launch failed"
     try:
         async with async_playwright() as driver:
             async with await driver.chromium.launch(
@@ -216,15 +255,23 @@ async def _discover(url, check, details=None):
                 timeout=DISCOVERY_SECONDS * 1000,
                 **launch,
             ) as browser:
-                async with asyncio.timeout(DISCOVERY_SECONDS):
-                    return await _observe(browser, url, opts, check, preferred, details)
+                stage = "Browser failed"
+                async with asyncio.timeout(
+                    INTERACTIVE_SECONDS if interactive else DISCOVERY_SECONDS
+                ):
+                    return await _observe(
+                        browser, url, opts, check, preferred, details, interactive
+                    )
+    except NoResolverPlugin as exc:
+        logging.getLogger(__name__).warning("Playwright discovery stopped (%s)", exc)
+        raise
     except (Error, TimeoutError, OSError) as exc:
         # Browser exceptions can contain signed links and the page's request log.
-        logging.getLogger(__name__).debug("Discovery failed (%s)", type(exc).__name__)
+        if stage == "Browser failed" and isinstance(exc, TimeoutError):
+            stage = "Discovery timed out"
+        logging.getLogger(__name__).warning("Playwright discovery stopped (%s)", stage)
         check()
-        raise NoResolverPlugin(
-            "Discovery timed out" if isinstance(exc, TimeoutError) else "Browser failed"
-        ) from None
+        raise NoResolverPlugin(stage) from None
 
 
 def _feed_id(url, kind):
@@ -248,14 +295,16 @@ class BrowserResolver(URLResolverBase):
         if isinstance(self.progress, Throttled):
             self.progress.check_stopped()
 
-    def resolve(self, feed: str = "") -> ResolvedVideo:
+    def resolve(self, feed: str = "", *, interactive=False) -> ResolvedVideo:
         self._check()
         while not _slot.acquire(timeout=0.1):
             self._check()
         try:
             self._check()
             details = {}
-            candidates = asyncio.run(_discover(self.url, self._check, details))
+            candidates = asyncio.run(
+                _discover(self.url, self._check, details, interactive)
+            )
         finally:
             _slot.release()
 
@@ -319,4 +368,7 @@ class BrowserResolver(URLResolverBase):
                     StreamOfflineError,
                 ):
                     continue
+        self._log.warning(
+            "Playwright found %d candidates, none compatible", len(choices)
+        )
         raise NoResolverPlugin("No compatible feed" if choices else "No media found")

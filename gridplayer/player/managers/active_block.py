@@ -473,6 +473,18 @@ class ActiveBlockManager(ManagerBase):
             }
             for choice in URLResolver
         ]
+        items.append(
+            {
+                "title": translate("Actions", "Playwright (click Play in browser)"),
+                "icon": "empty",
+                "func": (
+                    "active",
+                    "stream.retry_with",
+                    URLResolver.BROWSER.value,
+                    True,
+                ),
+            }
+        )
         if host:
             items.append(
                 {

@@ -76,6 +76,7 @@ def resolve_url(
     browser_feed: str = "",
     forced: URLResolver | None = None,
     on_fallback=None,
+    interactive=False,
 ) -> ResolvedVideo | None:
     """Resolve a page URL into playable streams, fetched with these headers
     on top of the settings. progress is told how many videos are read of a
@@ -124,6 +125,8 @@ def resolve_url(
         _log.debug(f"Trying to resolve URL with {resolver.__name__}")
         try:
             instance = resolver(url, headers=headers, progress=progress)
+            if interactive and forced == URLResolver.BROWSER:
+                return instance.resolve(feed=browser_feed, interactive=True)
             if browser_feed:
                 return instance.resolve(feed=browser_feed)
             return instance.resolve()
@@ -192,7 +195,9 @@ class VideoURLResolverWorker(QObject):
         # still being read, is read no further than its next video
         self.stop = threading.Event()
 
-    def resolve(self, url, headers=None, browser_feed="", forced=None):
+    def resolve(
+        self, url, headers=None, browser_feed="", forced=None, interactive=False
+    ):
         self._forced = forced
         strm = None
 
@@ -225,6 +230,7 @@ class VideoURLResolverWorker(QObject):
                     on_resolver=self.resolving.emit,
                     on_fallback=self.fallback.emit,
                     **({"forced": forced} if forced else {}),
+                    **({"interactive": True} if interactive else {}),
                     **({"browser_feed": browser_feed} if browser_feed else {}),
                 )
         except ReadingStopped:
@@ -318,7 +324,7 @@ class VideoURLResolver(QObject):
     failed = pyqtSignal(object)
 
     fallback = pyqtSignal(str)
-    _resolve_url = pyqtSignal(str, object, str, object)
+    _resolve_url = pyqtSignal(str, object, str, object, bool)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -375,12 +381,14 @@ class VideoURLResolver(QObject):
     def is_busy(self) -> bool:
         return self._is_busy
 
-    def resolve(self, url, headers=None, browser_feed="", forced=None):
+    def resolve(
+        self, url, headers=None, browser_feed="", forced=None, interactive=False
+    ):
         if self._is_closed:
             return
 
         self._is_busy = True
-        self._resolve_url.emit(url, headers, browser_feed, forced)
+        self._resolve_url.emit(url, headers, browser_feed, forced, interactive)
 
     # results posted just before cleanup still arrive after it
     def _on_resolved(self, video: ResolvedVideo):

@@ -39,6 +39,12 @@ The [startup report](BROWSER_STREAMS.md#youtube-startup-refusal-at-1440p) shows 
 
 Local verification passed 345 focused tests and all five generated dual 1440p scenarios on Linux software MPV. After adding chunked body length checks, the split-track seek and dual 1440p renewal scenarios passed again.
 
+## Windows 0.11.0 follow-up
+
+The December 28 Windows log recorded five startup refusals for the 1440p video track (lookups 5, 6, 7, 8 and 10), each with MPV error −13 and HTTP 403. The saved default is Best. The watch-page browser rule does not apply to YouTube. No second simultaneous YouTube tile is established by this log. Its FFmpeg warnings do not identify the reason for the HTTP refusal.
+
+Version 0.11.1 logs alternate encoding selection, lower resolution attempts, unavailable lower heights and repeated 403 responses after a downgrade. No retry limits have changed. Compare the same video alone at 1080p and Best and capture the playback report for each attempt. Keep the original upstream refusal open.
+
 ## Test matrix
 
 | Test | Required evidence |
