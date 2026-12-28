@@ -42,13 +42,13 @@ env:
 # Not after the tests: they run on every push (test.yml), and are waited for
 # before this is started by hand
 jobs:
-  # The dispatch entry point is already available on the default branch.
+  # A dry run on main builds only the Windows portable ZIP.
   windows_browser:
-    if: ${{ inputs.dry_run && github.ref == 'refs/heads/windows-browser-test' }}
+    if: ${{ inputs.dry_run && github.ref == 'refs/heads/main' }}
     uses: ./.github/workflows/windows-browser.yml
 
   build:
-    if: ${{ !inputs.run_id && (!inputs.dry_run || github.ref != 'refs/heads/windows-browser-test') }}
+    if: ${{ !inputs.run_id && (!inputs.dry_run || github.ref != 'refs/heads/main') }}
     uses: ./.github/workflows/build.yml
     with:
       dev: true
@@ -59,7 +59,7 @@ jobs:
   # the others from nobody. A dry run goes as far as the notes
   prerelease:
     needs: [ build ]
-    if: ${{ !cancelled() && (!inputs.dry_run || github.ref != 'refs/heads/windows-browser-test') }}
+    if: ${{ !cancelled() && (!inputs.dry_run || github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

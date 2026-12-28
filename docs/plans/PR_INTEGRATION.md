@@ -1,6 +1,6 @@
 # Integration of pull requests 1–5
 
-GridPlayer [0.10.1 for Windows](https://github.com/AlexStapleton/gridplayer/releases/tag/v0.10.1-windows) integrates the changes from five pull requests on `windows-browser-test`, based on `9dc8ccfc`. The PRs remain open because the integration combines their file changes without merging the original branches.
+GridPlayer [0.10.1 for Windows](https://github.com/AlexStapleton/gridplayer/releases/tag/v0.10.1-windows) integrates the changes from five pull requests on `windows-browser-test`, based on `9dc8ccfc`. The branch is now named `main`. All five PRs were closed as superseded after checking their heads against the reviewed revisions. Their changes were combined in [22a97f9e](https://github.com/AlexStapleton/gridplayer/commit/22a97f9e99254c55fc1dce8ca865947168aa5445).
 
 ## Which changes are included?
 
@@ -52,4 +52,3 @@ The [0.10.1 Windows build](https://github.com/AlexStapleton/gridplayer/actions/r
 
 - [ ] Check the installer separately, including a same-version upgrade and preservation of portable data.
 - [ ] On Windows 11, check Shift-drop, startup, drive removal, VLC filters, trusted plugin reload and Edge discovery. Repeat the [hardware benchmark](BROWSER_STREAMS.md#run-the-portable-benchmark) on both computers and the [original YouTube test](YOUTUBE_1440P.md) on the desktop.
-- [ ] Compare the five remote heads again before retiring any PR. This integration carries file changes only. GitHub will not automatically mark those PRs merged. Link the tested integration commit when closing superseded PRs with approval.

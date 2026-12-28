@@ -144,7 +144,7 @@ The Windows report contained three missing-runtime warnings followed by a media-
 3. On a failed or playing tile, open **Playback Statistics → Copy report**. Record the ZIP name, player and whether **Use Streamlink for HLS streams when possible** was on. Repeat with that switch changed. Leave the decoder setting unchanged.
 4. Share the JSON report. It omits page addresses, raw errors, headers, cookies and environment variables. Full debug logs may include private information.
 
-Build numbers here describe project milestones. The first Windows package reports version `0.7.0`. The baseline is [commit c0865e4e](https://github.com/AlexStapleton/gridplayer/commit/c0865e4e4db936dd406b44d6cfa5d6f37591e525) on `windows-browser-test`. The changes have not been merged into `master`.
+Build numbers here describe project milestones. The first Windows package reports version `0.7.0`. The baseline is [commit c0865e4e](https://github.com/AlexStapleton/gridplayer/commit/c0865e4e4db936dd406b44d6cfa5d6f37591e525) on `windows-browser-test` (now `main`). The changes have not been merged into `master`.
 
 ## Phase progress
 
@@ -381,7 +381,7 @@ Ruff lint and formatting, Markdown lint, lock consistency and Git whitespace che
 ### Build another test ZIP
 
 On the fork, open **Actions → prerelease_github → Run workflow**. Choose
-`windows-browser-test` and check **Only build** (`dry_run`). This combination
+`main` and check **Only build** (`dry_run`). This combination
 runs only the Windows browser build. Leave the release controls alone.
 Open the successful run and download the artifact ending in
 `win64-browser-portable.zip`. Extract the entire folder and launch

@@ -1,5 +1,14 @@
 # Roadmap
 
+## 0.11.0 stability and performance
+
+- [x] Move the fork's development branch to [main](https://github.com/AlexStapleton/gridplayer/tree/main), update Windows builds and keep `master` aligned with upstream.
+- [x] Verify and close PRs 1–5 as superseded by the 0.10.1 integration.
+- [ ] Set the fork's default branch to `main` and confirm the repository home page shows the enhanced README.
+- [ ] Check Streamlink session retention on redirects and repeat extended browser and direct playback runs. Record private memory, decoder buffers, handles and retained objects separately.
+- [ ] Recheck dual 1440p startup and seeking on the Ryzen desktop, then compare the hardware benchmark on both Windows 11 machines.
+- [ ] Use measured dropped frames and decoder usage to tune Auto quality. Preserve explicit stream choices.
+
 ## Browser streams and Windows performance
 
 The [integration tracker for PRs 1–5](plans/PR_INTEGRATION.md) records the combined changes, regression tests and remaining Windows checks for 0.10.1.

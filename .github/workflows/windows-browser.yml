@@ -2,7 +2,7 @@ name: Windows portable with browser discovery
 
 on:
   push:
-    branches: [windows-browser-test]
+    branches: [main]
     tags: ["v[0-9]+.[0-9]+.[0-9]+-windows"]
   workflow_dispatch:
   workflow_call:
