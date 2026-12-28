@@ -130,10 +130,10 @@ def _files_beside_it(d):
     d.choose(b, "menu_generator_subtitle_track", "German")
     _says(d, b, "Deutsch")
     d.check("with no reload and no jump", b.time >= at, (at, b.time))
-    d.check(
+    # mpv can render the text before Qt delivers the track list.
+    d.wait_until(
+        lambda: list(b.subtitles.external_tracks.values()) == [german],
         "it's known by its file",
-        list(b.subtitles.external_tracks.values()) == [german],
-        b.subtitles.external_tracks,
     )
 
     _reload(d, b)

@@ -1,10 +1,7 @@
-"""A known bug: with an audio file playing beside the video, choosing a
-subtitle track moves the video back to about where the audio file was
-added. GridPlayer only asks VLC for the track; VLC does the moving, and
-only while it has the audio file as a slave.
+"""Changing subtitles with external audio attached must preserve playback.
 
-Expected to fail (see test_scenarios.py) until it is fixed. Doesn't happen on MPV,
-which is held to it too.
+An extra seek to redraw subtitles could rewind VLC by several seconds.
+Exercise both VLC and MPV with the same generated commentary track.
 """
 
 

@@ -430,6 +430,7 @@ class YoutubeDLResolver(ResolverBase):
             protocol=protocol,
             is_audio_only=is_audio_only,
             video_codec=_get_video_codec(stream),
+            format_id=stream.get("format_id") if self.youtube_id else None,
             language=_get_language(stream),
             is_original_language=_is_original_language(stream),
             audio_tracks=cur_audio_tracks,

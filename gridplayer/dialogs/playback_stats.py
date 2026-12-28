@@ -18,11 +18,26 @@ from PyQt6.QtWidgets import (
 from gridplayer.utils.qt import translate
 
 
-def safe_report(values):
+def safe_fields(values):
     """Only app-defined tokens and numeric counters may leave the dialog."""
     from gridplayer.utils.stream_proxy.segment import KNOWN_TYPES
 
+    codecs = {
+        "av01",
+        "av1",
+        "vp09",
+        "vp9",
+        "avc1",
+        "h264",
+        "hev1",
+        "hvc1",
+        "hevc",
+        "vp8",
+    }
     tokens = {
+        "selected_codec": codecs,
+        "refused_codec": codecs,
+        "renewal_result": {"Refreshed formats", "Original formats"},
         "player": {"MPV", "VLC"},
         "decoder": {
             "no",
@@ -74,7 +89,10 @@ def safe_report(values):
             "Retrying",
             "Opened",
         },
+        "refused_track": {"audio", "video"},
         "fallback": {
+            "Same resolution after HTTP 403",
+            "Lower quality after HTTP 403",
             "Feed failed",
             "Incompatible segment",
             "Playwright unavailable",
@@ -92,9 +110,22 @@ def safe_report(values):
         for key, allowed in tokens.items()
         if isinstance(values.get(key), str) and values[key] in allowed
     }
+    for key in ("selected_format", "refused_format"):
+        value = values.get(key)
+        if (
+            isinstance(value, str)
+            and value.isascii()
+            and value.isdecimal()
+            and len(value) <= 5
+        ):
+            result[key] = value
     for key in (
+        "lookup_number",
         "rule",
         "candidates",
+        "refused_status",
+        "refused_height",
+        "selected_height",
         "first_frame_ms",
         "stalls",
         "size",
@@ -117,7 +148,11 @@ def safe_report(values):
         for name in values.get("attempts", ())
         if name in ("Streamlink", "Direct", "yt-dlp", "Playwright")
     ]
-    return json.dumps(result, indent=2, sort_keys=True)
+    return result
+
+
+def safe_report(values):
+    return json.dumps(safe_fields(values), indent=2, sort_keys=True)
 
 
 class PlaybackDialog(QDialog):
@@ -214,6 +249,12 @@ class PlaybackDialog(QDialog):
         values = {
             "first_frame_ms": stream.first_frame_ms,
             "stalls": block.buffering.stalls,
+            "refused_status": 403 if stream.refused_track else None,
+            "refused_track": stream.refused_track,
+            "refused_height": stream.refused_height,
+            "selected_height": block.streams.height_of(stream.quality_playing)
+            if stream.transport
+            else None,
             "fallback": stream.fallback,
             "attempts": stream.attempts,
             "reason": reason,
@@ -223,6 +264,19 @@ class PlaybackDialog(QDialog):
             "candidates": len(stream.browser_feeds) if stream.browser_source else None,
             "retries": block.recovery.retries,
         }
+        if block.youtube_id and stream.transport:
+            values.update(
+                lookup_number=stream.lookup_number,
+                refused_codec=stream.refused_codec,
+                refused_format=stream.refused_format,
+                renewal_result=stream.renewal_result,
+            )
+            if stream.quality_playing in block.streams:
+                selected = block.streams[stream.quality_playing]
+                values.update(
+                    selected_codec=selected.video_codec,
+                    selected_format=selected.format_id,
+                )
         if sample:
             values.update(
                 response=sample.content_type,
@@ -268,6 +322,12 @@ class PlaybackDialog(QDialog):
         labels = {
             "Playwright unavailable": translate("Playback", "Playwright unavailable"),
             "Discovery timed out": translate("Playback", "Discovery timed out"),
+            "Same resolution after HTTP 403": translate(
+                "Playback", "Same resolution after HTTP 403"
+            ),
+            "Lower quality after HTTP 403": translate(
+                "Playback", "Lower quality after HTTP 403"
+            ),
             "Feed failed": translate("Playback", "Feed failed"),
             "Browser failed": translate("Playback", "Browser failed"),
             "No compatible feed": translate("Playback", "No compatible feed"),

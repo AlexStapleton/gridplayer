@@ -137,3 +137,22 @@ def test_local_height_limit(sizes, pane, limit, expected):
     quality, stream = _streams(*sizes).fit_to_height(pane, max_height=limit)
     assert quality == expected
     assert stream.url == f"http://host/{expected}"
+
+
+@pytest.mark.parametrize(
+    ("height", "limit", "expected"),
+    [(700, 0, "720p VP9"), (2000, 1080, "1080p AVC"), (700, 240, "360p VP9")],
+)
+def test_auto_respects_height_across_codec_groups(height, limit, expected):
+    streams = _streams("1080p AVC", "1440p AVC", "360p VP9", "720p VP9")
+    assert streams.fit_to_height(height, limit)[0] == expected
+    assert streams.by_quality("best")[0] == "720p VP9"
+
+
+def test_audio_only_fallback_and_manual_lookup_follow_current_list():
+    streams = _streams("low", "high", audio_only=("low", "high"))
+    assert streams.best[0] == "high"
+    assert streams.worst[0] == "low"
+    streams["720p"] = Stream("url", "http")
+    assert streams.worst[0] == "720p"
+    assert streams.by_quality("high")[0] == "high"

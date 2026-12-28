@@ -1,0 +1,86 @@
+# Dual 1440p playback and recovery
+
+## Acceptance criteria
+
+Two authorized, on-demand YouTube videos play together at a measured 2560×1440 without a Data API key. Each has an audio track. Seeking one leaves the other advancing. A 1080p fallback counts as partial recovery only. Record the result separately for each Windows 11 machine.
+
+The [startup report](BROWSER_STREAMS.md#youtube-startup-refusal-at-1440p) shows a server refusal. The log cannot identify its cause or prove that concurrency triggered it. Separate network recovery tests from hardware capacity tests.
+
+## Implementation order
+
+**0.10.0 · Phase 4 · Implemented, Windows retest pending.** The [0.9.0 reproduction](#desktop-incident-analysis-against-090) confirms two recovery defects. The cause of the initial YouTube refusal remains unknown. Both fixes passed local tests with generated media.
+
+### 1. Prevent stale URL reuse
+
+- [x] Start with a failing regression in [the proxy tests](../../tests/test_stream_proxy_refresh.py). Use a controlled clock. Refuse URL A, renew to B and refuse B. Resolve the page again to C within ten seconds, then refuse C. Assert that the proxy never retries B. Repeat with a late response from the first lookup.
+- [x] In [the proxy server](../../gridplayer/utils/stream_proxy/server.py), track which lookup produced each mapping. Isolate each YouTube lookup so its cached results cannot overwrite newer mappings. Preserve one shared lookup for simultaneous track failures in the same lookup. Verify a different tile, header set or feed cannot inherit a refusal.
+- [x] Match the exact video format and audio language before resuming a byte range. Check fresh headers and file identity. If the representation disappeared, return control to the player instead of letting `Streams.by_quality` silently substitute another file at the old offset.
+
+### 2. Try another encoding at the requested height
+
+- [x] In [the tile stream controller](../../gridplayer/widgets/video_block_stream.py), use the latest yt-dlp formats after a renewed video request still gets 403 before the first frame. For Best or Auto, try one distinct same-height encoding in a fresh player. Deprioritize AV1 on UHD 620 and preserve the chosen audio language.
+- [x] Only then allow one lower size for Best or Auto. Preserve explicitly pinned formats. Keep the existing retry limits and clear pending recovery on close, stop or source change. Leave live streams, seeks, audio-only refusals and rate limits on their existing paths.
+- [x] Make the failing `alternate` scenario pass. Offer 1080p alongside both 1440p encodings and assert zero 1080p requests when the alternate works. Refuse both 1440p options and check the permitted downgrade or final error. Verify the neighbor continues without reloading.
+
+### 3. Verify diagnostics and release readiness
+
+- [x] Reproduce the separate video and audio failures against 0.9.0. Verify clean playback and a single successful renewal with two generated 1440p streams.
+- [x] Extend the local refused-track and height report with safe format identifiers, codec, lookup sequence, format list source and fallback outcome. Restrict the new fields to safe tokens and numbers. Debug logs distinguish fresh and shared renewals.
+- [x] Add a real-app run with default automatic retries enabled. Check the request order across reloads, cancellation during renewal and the final error when every option fails. Run the [test matrix](#test-matrix) and retain the existing seek and audio checks.
+- [ ] Record [Windows results](#windows-11-validation) for the Ryzen desktop first and the T490 separately. Keep any unresolved real-source failure open even if all simulated cases pass.
+
+## Test matrix
+
+| Test | Required evidence |
+| --- | --- |
+| Two clean streams | Both decoded tracks measure 2560×1440, both clocks advance and both have audio. |
+| One expired video URL | One extra lookup for the affected source, fresh request headers, same height, no neighbor reload. |
+| High format still denied | A second 1440p encoding opens before any 1080p request. No byte splicing across encodings. |
+| No playable 1440p option | Best or Auto can step down once. Fixed 1440p reports a refusal. |
+| Sound refused | Temporary failure recovers sound. Persistent failure identifies audio without reducing video height. |
+| Seek and cancellation | Seek forward and backward while the neighbor advances. Close during renewal and check that no stale callback reopens the tile. |
+
+## Windows 11 validation
+
+**Desktop observation (Ryzen 9950X3D, RTX 5070 Ti)** — The user reported successful 1080p YouTube playback followed by a 1440p failure. The earlier screenshot showed HTTP 403 on the second tile. A same-video comparison and playback order remain unverified. First open the failed video alone at 1440p. If it fails, compare that same video alone at 1080p. If it plays, add the original 1080p video second. Keep decoder settings unchanged. The T490 result is still pending.
+
+Use the same portable build, player, network and two videos for each comparison. Test the T490 with UHD 620 and the desktop with RTX 5070 Ti separately. Start with MPV hardware decoding and repeat failures with VLC. No developer tools are needed for this pass.
+
+1. Open each video alone. Select 1440p and verify **Playback Statistics** shows 2560×1440. If either source lacks that size, record it and use a known 1440p pair for the hardware test.
+2. Open A then B, then B then A in a fresh grid. Repeat with the saved two-tile playlist. Check both actual video sizes after playback stabilizes. Test Best separately when checking automatic recovery.
+3. For each order, play for five minutes. Seek one tile forward twice and back once. Confirm the other clock continues, then check each tile's audio individually. Record stalls, dropped frames, decoder, CPU and GPU Video Decode activity.
+4. Save **Playback Statistics → Copy report** for both tiles on failure and after recovery. Record the build, order, quality setting and elapsed time. Compare the failed video alone at 1080p. A failure that follows one video points toward its formats or availability. A failure that follows the second slot warrants a concurrency trace. A 403 alone cannot establish a GPU limit.
+
+## Reproduce the local tests
+
+Run the [dual-stream scenario](../../tests/real_app/dual_1440p.py) from the repository root in a development environment with MPV and FFmpeg including libvpx-vp9, libx264 and AAC. These shell commands use separate output directories. Each run produces an app log, a JSON report and generated media.
+
+```sh
+GP_TEST_1440P=clean uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-clean
+GP_TEST_1440P=renew uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-renew
+GP_TEST_1440P=alternate uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-alternate
+GP_TEST_1440P=retries uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-retries
+GP_TEST_1440P=cancel uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-cancel
+```
+
+The scenario supplies synthetic yt-dlp metadata and two distinct local source addresses using the same 20-second VP9 test pattern at 24 fps with separate AAC audio. It exercises GridPlayer's format selection, proxy, header renewal and software MPV. Only the retries case enables the default whole-tile retries. The clean, renewal and alternate runs check track dimensions, audio selection, both playback clocks and forward and backward seeks. This measures neither physical audio output nor sustained GPU capacity.
+
+### Local results after same-height recovery
+
+| Case | Result | Evidence |
+| --- | --- | --- |
+| Clean | Pass | Both tracks measured 2560×1440 with one lookup each. |
+| Renew | Pass | The right tile received one 403 and retried with a fresh URL and matching header. Both tracks stayed at 2560×1440. The left tile required no additional lookup. |
+| Alternate | Pass | After two VP9 refusals, the player opened H.264 with the renewed headers. Both tiles measured 2560×1440. The server received no 1080p requests. The copied report identified both formats. |
+| Retries | Pass | With persistent refusal, the initial attempt and three retries each made one fresh lookup and one renewal. All eight URLs were requested once. The final error retained HTTP 403 and the neighbor continued. |
+| Cancel | Pass | Closing the second tile during renewal left the first playing. The late result did not reopen the closed tile. |
+
+**Local verification** — 2,369 focused tests passed and one macOS Keychain check was skipped. Separate real-app checks covered audio refusal, terminal errors, range renewal and MPV audio synchronization. The generated H.264 alternative tests selection only. A particular YouTube video may offer different encodings or only one at the requested height.
+
+## Desktop incident analysis against 0.9.0
+
+The Windows log contains seven MPV loading failures (−13) across two processes. In the second process four failures occurred at 14:26:08.990, 14:26:14.846, 14:26:23.635 and 14:26:32.253. Each followed a yt-dlp format warning by 75–172 ms. The screenshot supplies the server status. Its expiry text is generic. The timing fits an initial open and three network retries, though the log lacks per-tile identifiers.
+
+In a separate controlled run of tag `v0.9.0-windows` with a local server, refusing the primary video produced “Access denied”, HTTP 403 and MPV −13. Refusing only the separate audio produced “Can't play the sound” without −13. This makes a refused primary media request the stronger explanation. The Windows evidence cannot identify the codec, exact URL, reason for refusal or availability of alternatives.
+
+With default retries and simulated 3.1-second lookups, the failed tile made six lookups and eight video requests. The ten-second renewal cache returned an already refused URL after newer lookups. No alternate encoding was requested. This demonstrates a recovery defect independently of the cause of the first 403. The regression tests above cover these failure modes.

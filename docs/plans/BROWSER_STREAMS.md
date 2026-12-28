@@ -4,7 +4,28 @@ The fork keeps GridPlayer's existing URL resolution, streaming proxy and playbac
 
 ## Current status
 
-**[Download GridPlayer 0.9.0 for Windows x64](https://github.com/AlexStapleton/gridplayer/releases/download/v0.9.0-windows/GridPlayer-0.9.0-win64-browser-portable.zip)**. This release adds [live stream recovery](#phase-4-recovery-tests) and per-tile diagnostics alongside [performance profiles](#performance-profiles), the [portable benchmark](#run-the-portable-benchmark) and the YouTube seek fix. Hardware calibration and the original stream retests remain open.
+**[Download GridPlayer 0.10.0 for Windows x64](https://github.com/AlexStapleton/gridplayer/releases/download/v0.10.0-windows/GridPlayer-0.10.0-win64-browser-portable.zip)**. See the [program audit](PROGRAM_AUDIT.md) for playback fixes, measurements and outstanding Windows tests.
+
+**0.10.0 changes** include [reload cleanup](#reload-memory-checks) and [Windows memory counters](#run-the-portable-benchmark). [YouTube startup recovery](YOUTUBE_1440P.md#implementation-order) now isolates renewals by lookup and tries a second encoding at the same height. The original Windows refusal remains unexplained. See the [local test results](YOUTUBE_1440P.md#local-results-after-same-height-recovery).
+
+### Browser discovery investigation
+
+**Open · Browser discovery.** Investigate the Windows 11 RedZone report separately from [reload memory use](#reload-memory-checks). This failure occurred during link resolution, earlier than the previous HLS playback stalls.
+
+**Evidence from 0.9.0** — The log shows 14 attempts ending with yt-dlp reporting an unsupported URL and Direct receiving HTML. Loading a copy of the supplied settings locally selected Playwright → yt-dlp → Direct for the reported page. The saved host rule matched and Streamlink for HLS was off. The log does not establish whether Playwright ran on Windows, whether Edge launched or whether any media was detected.
+
+#### Collect evidence
+
+- [ ] On the same Windows installation, copy **Playback Statistics → Copy report** after a normal failure, then again after **Retry With → Playwright**. Keep the decoder and HLS settings unchanged. Record the build and compare `rule`, `attempts`, `fallback`, `reason`, `candidates` and `transport`. A missing candidate count means unknown.
+- [ ] If the normal attempt omits Playwright, check the active portable data folder, rule order and saved settings after restart. The forced attempt should use Playwright alone.
+- [ ] If Playwright ran, distinguish missing driver or Edge, launch failure, navigation or observation timeout, no media observed and candidates rejected. Compare a known working local page with an embedded player using the same generated media. Check delayed playback and whether the player requires interaction.
+- [ ] If a feed reaches the proxy, record the first playlist or segment failure and follow the [Windows HLS comparison](#test-on-windows-11). Keep this separate from failures before handoff.
+
+#### Diagnostics and regression tests
+
+- [ ] Preserve the first Playwright failure in the tile and copied report when all resolvers fail. Keep the full attempt order and allow successful fallback. At the default log level record a safe failure category, launch status, discovery duration and observed and accepted candidate counts. Exclude URLs, headers, cookies and raw browser errors.
+- [ ] Test saved rules and one-time retries with simulated launch failures, timeouts, empty pages, incompatible media and a working embedded stream. Cover fallback success and failure, report redaction and browser cleanup on cancellation.
+- [ ] Close the investigation when the Windows evidence identifies the failing stage and a repeat test shows either working playback or a specific, reproducible limitation. Record the result here and keep any unresolved source compatibility issue open.
 
 ### Phase 4 recovery tests
 
@@ -26,6 +47,56 @@ An initial VLC run logged a fallback and two extra page requests in one cycle. T
 
 **Performance** shows the state and retry count in exported reports. With pressure reduction enabled, repeated overload shortly after an upgrade extends the next recovery wait from 30 to 60 and then 120 seconds. Stable playback restores the original wait. Manual quality selections stay fixed. The network timeout and retry defaults are unchanged.
 
+### Reload memory checks
+
+**0.10.0 changes.** Two separate issues affected the measurements.
+
+- The real-app test loop skipped Qt deferred deletion. From cycles 10 to 40 it retained 30 closed video blocks. The runner now delivers deferred deletes and the churn scenario checks that Qt destroys each closed tile. With direct MPV playback, the old runner reached 312.6 MiB at cycle 100. The corrected run reached 192.1 MiB. This comparison measures a test harness change.
+- The streaming proxy kept registrations after playback ended. After 20 browser cycles on MPV, the control retained one session, two streams and 40 segment samples. With proxy cleanup alone, all three counts fell to zero. Closing a tile now rejects further requests for that playback, lets current responses finish and closes the HTTP pool when its last user leaves. The tile keeps the last segment summary for diagnostics.
+
+Linux software playback with a neighboring local video. Each cycle opens, reloads and closes a second tile. The browser discovers a local HLS feed. Direct opens the master playlist without Chromium. Private memory is process-tree USS in MiB after one second idle, test-only Python garbage collection and another 300 ms for Qt.
+
+| Playback | Cycles | Cycle 10 | Final cycle | Final handles |
+| --- | --- | --- | --- | --- |
+| MPV direct | 100 | 171.4 | 192.1 | 16 |
+| VLC direct | 50 | 163.2 | 161.9 | 16 |
+| MPV browser | 20 | 201.4 | 231.7 | 18 |
+| VLC browser | 20 | 195.1 | 263.2 | 18 |
+
+Repeat [browser_churn.py](../../tests/real_app/browser_churn.py) with `GP_CHURN_SOURCE=browser` or `direct`, `REAL_APP_VIDEO_DRIVER=mpv_sw` or `vlc_sw_sp` and `GP_CHURN_CYCLES=100`. Compare immediate, idle and settled readings in `usage.json`. Browser runs require Playwright and Chromium. Allow VLC to reach the loopback server directly.
+
+All four runs kept the neighboring tile moving. Browser children exited and proxy registrations were empty at the browser checkpoints. MPV memory still varied between checkpoints. These runs do not establish a stable long-term ceiling or Windows GPU usage. Repeat both paths on Windows 11 before tuning hardware limits.
+
+#### Extended browser runs
+
+With `GP_CHURN_CYCLES=50` and `GP_CHURN_FINAL_IDLE=15`, each player made 100 page visits. Both ran concurrently on Linux with software decoding. A local video continued playing throughout, including the final 15 seconds without reloads. Each measurement below is process-tree USS in MiB before test-only garbage collection.
+
+| Player | 10 cycles | 20 | 30 | 40 | 50 | 50 after 15 s |
+| --- | --- | --- | --- | --- | --- | --- |
+| MPV | 236.7 | 239.1 | 269.3 | 256.1 | 267.7 | 260.4 |
+| VLC | 197.2 | 210.8 | 219.4 | 232.0 | 235.6 | 270.2 |
+
+Every checkpoint after collection showed zero retained tile wrappers, zero proxy entries and 18 open file descriptors per player. Browser children exited after each close. Final collection left both memory readings unchanged to one decimal place. VLC grew another 34.6 MiB during the final wait. These runs preceded the Streamlink lookup change below.
+
+#### Streamlink retention and memory controls
+
+The neighboring clip alone advanced for 260 seconds on MPV and 265 seconds on VLC. Both ran concurrently. MPV ended near 100 MiB USS and VLC near 95 MiB. A separate 30-cycle VLC run with one-second measurements showed why USS alone is insufficient. During the final wait, USS rose from 199.9 to 208.4 MiB while resident memory stayed at 273.5 MiB. Private file-backed mappings rose from 13.0 to 21.4 MiB. Shared library pages can become private as other processes exit. This explains the later observation. The precise breakdown of the original 34.6 MiB increase is unknown.
+
+The object counts revealed a separate issue in Streamlink 8. Its URL lookup cache can hold up to 128 results, including their sessions. Playwright HLS discovery checked the same URL twice, once to choose a resolver and again to resolve it. The local change delegates directly to the Streamlink resolver and uses its public plugin matcher for matching HTTP and HTTPS links. Redirects and links requiring normalization still use Streamlink’s standard resolver and cache. Relay sessions skip loading the plugin registry.
+
+An eight-cycle VLC comparison counted live Python objects after collection at cycles 2 and 8. Each cycle opened and reloaded the browser tile, then closed it.
+
+| Change from cycle 2 to 8 | Before | After |
+| --- | --- | --- |
+| Streamlink sessions | +24 | 0 |
+| Streamlink HTTP sessions | +24 | 0 |
+| Plugin matcher objects | +5,688 | 0 |
+| Player anonymous resident memory | +12.0 MiB | −7.5 MiB |
+
+The object counts directly test retention. Memory varies with decoder buffers and other processes. Streamlink still registers small cache objects for saving at process exit, with 12 additional objects in each run. GridPlayer also keeps up to ten recent closes for reopening. Repeat the longer runs after the change before drawing conclusions about long-term memory use.
+
+For the control, set `GP_CHURN_SOURCE=neighbor` and `GP_CHURN_SECONDS` to the length of the comparison in seconds. For the browser run, set `GP_CHURN_FINAL_IDLE=30` to record the final wait once per second. Linux samples include main-process RSS, anonymous, private clean and private dirty memory where available. Run each driver separately for stable memory comparisons.
+
 ### Phase 2 playback comparison
 
 Open **Browser Feed** to see available resolutions and audio tracks when the page exposes them. **Possible preview** is an estimate based on the path or a short, finished clip. Auto respects the preferred format, favors live feeds and tries up to three distinct candidates before the first picture. A manual choice stays fixed even if playback fails.
@@ -42,6 +113,21 @@ The [HLS comparison](../../tests/real_app/browser_segments.py) used the same loc
 | VLC | Streamlink | video/unknown | MPEG-TS | 3.695 s |
 
 These short runs checked startup and track detection. Audible output, sustained playback and Windows GPU performance require separate checks.
+
+### YouTube startup refusal at 1440p
+
+See the [dual 1440p recovery plan and test matrix](YOUTUBE_1440P.md).
+
+**Open · Windows 11, 0.9.0.** The first tile displayed video while the second showed HTTP 403 at startup. The user selected 1440p. The log records seven MPV loading failures (−13) across two sessions and repeated yt-dlp warnings about missing standalone FFmpeg. It does not identify the failed request, tile or selected format. The screenshot supplies the HTTP status. Neither a decoder limit nor an expired link is established.
+
+- [ ] Open the failing video alone at 1440p in a fresh grid. If it plays, add the other video in reverse order. If it fails alone, retry that same video at 1080p. Keep the player and resolver settings fixed. Save **Playback Statistics → Copy report** for each attempt and note which tile failed.
+- [ ] Compare the actual video and audio formats, transport and retry history. Trace the first refusal to a playlist, video or audio request and check whether renewal selected the same format. Omit signed URLs and credentials.
+- [x] Test initial video and audio refusals independently with [generated media and a playing neighbor](../../tests/real_app/startup_refusal.py). The MPV test checks one shared renewal per failed source, the selected quality, persistent errors and the copied report. The separate [seek test](../../tests/real_app/seek_renewal.py) still passes.
+- [x] Check the FFmpeg warning. With identical synthetic yt-dlp metadata, toggling merger availability changed the default download selection. Both runs returned the same full format list used by GridPlayer. Leave the package unchanged unless Windows evidence implicates the merger.
+
+**Changes since 0.9.0** — Best and Auto can try one alternative encoding at the same height before one lower size. Fixed format selections remain pinned. The copied report includes refused and selected heights, numeric YouTube format IDs when available, codecs, lookup number and fallback reason. A rejected audio request does not trigger a video downgrade.
+
+**Verification** — [Generated dual 1440p streams](YOUTUBE_1440P.md#local-results-after-same-height-recovery) passed with software MPV, including the previously failing alternate encoding and default retry cases. Windows hardware and original source validation remain open.
 
 ### YouTube seek retest
 
@@ -66,10 +152,10 @@ The [roadmap](../ROADMAP.md#browser-streams-and-windows-performance) tracks the 
 
 | Phase | Available now | Remaining work |
 | --- | --- | --- |
-| Phase 1 · Browser discovery | Opt-in Playwright, isolated sessions and handoff to the existing resolvers and players | Confirm each authorized source with a real feed |
+| Phase 1 · Browser discovery | Opt-in Playwright, isolated sessions and handoff to the existing resolvers and players | [Trace the 0.9.0 failure](#browser-discovery-investigation) and confirm each authorized source with a real feed |
 | Phase 2 · Selection and diagnostics | Browser Feed ranking, preview hints, track details, Auto fallback, Retry With and sanitized reports | Complete. See the [playback comparison](#phase-2-playback-comparison). |
 | Phase 3 · Hardware tuning | [Profiles](#performance-profiles), decoder and resource readings, report export and [two grid benchmarks](#windows-11-validation) | Measure UHD 620 and RTX 5070 Ti decoding, dropped frames and resource use at 1, 4, 9 and 16 tiles for Build 4 |
-| Phase 4 · Live recovery and resource management | Shared renewal, cancellation, optional quality reduction and incompatible segment detection | [Recovery checks](#phase-4-recovery-tests), memory investigation and Windows endurance tests |
+| Phase 4 · Live recovery and resource management | Shared renewal, cancellation, optional quality reduction and incompatible segment detection | [YouTube recovery](YOUTUBE_1440P.md#implementation-order), [recovery checks](#phase-4-recovery-tests), memory investigation and Windows endurance tests |
 | Phase 5 · Windows distribution | Portable x64 workflow with packaged Edge discovery, VLC and MPV checks | Retest on Windows 11 and validate the installer in Build 5 |
 
 ## Progress log
@@ -170,7 +256,7 @@ During a second run alongside the unit suite, recovery took 16.9 seconds on VLC 
 
 Run the [proxy scenario](../../tests/real_app/browser_recovery.py) or [Streamlink scenario](../../tests/real_app/browser_recovery_streamlink.py) with the same real-app command below, using a separate output directory for each. These tests use generated local media. The Streamlink scenario permits one network retry. The separate `stream_stalls` scenario passed on VLC for permanent refusal, interrupted playback and a hanging request.
 
-Proxy renewal now separates requests with different page headers and uses the fresh session for retries and subsequent fragments. Matching concurrent requests share one lookup. The renewal cache discards expired results and their locks on subsequent lookups. Closing a tile cancels queued discovery or a pending page navigation.
+Proxy renewal now separates requests with different page headers and uses the fresh session for retries and subsequent fragments. Matching concurrent requests share one lookup. The renewal cache discards expired results and their locks even while idle in the local build. Closing a tile cancels queued discovery or a pending page navigation.
 
 ## Lifecycle and quality checks
 
@@ -215,6 +301,12 @@ The lowest active ceiling wins, subject to available renditions. A source with o
 The local clip measures decoding and rendering at a fixed source resolution. To test Auto ceilings, open the same multi-resolution streams at each setting and export a live snapshot from **Performance**, or use the scripted HLS test below. A smaller tile cannot change the encoded size of a local file.
 
 The dashboard reports CPU across all logical processors, summed process working sets (which may count shared memory twice), and Windows GPU engine use for the app and child processes. Network receive is system-wide. A dash indicates unavailable data. VLC may omit its active decoder. Check Task Manager's Video Decode graph independently. Each stage summarizes mean resource use and changes in drop and stall counters. Grid readiness includes the time to observe motion. The benchmark checks playback progress and does not measure exact presentation FPS.
+
+The 0.10.0 dashboard also shows Windows private committed memory and open handles for GridPlayer and its children. Where available, Windows GPU Process Memory counters give dedicated and shared usage separately. Compare these readings within the same machine and driver. They can include shared allocations across processes. Do not add them to RAM or compare private committed bytes directly to the Linux resident memory measurements above.
+
+- Each stage exports the highest available samples as `peak_private_mib`, `peak_handles`, `peak_gpu_dedicated_mib` and `peak_gpu_shared_mib`. A missing value means unavailable. Samples taken once per second can miss short peaks.
+- The dashboard reuses Windows counter buffers and updates only changed table cells. It filters tile data before export without converting each tile to JSON and back during refresh. Closing the dashboard stops polling.
+- Auto pressure monitoring now reads available resolutions when playback loads, including a change of feed or language. With simulated drops during generated HLS playback, both software players switched from 180p to 90p, returned to the 180p limit and honored a manual 360p selection with polling off.
 
 The Linux smoke tests used a generated 320 x 180 clip and shortened two-second sampling intervals. They verify the workflow. Frame drops were observed under load, so these results do not establish a smooth 16-tile hardware target.
 
@@ -282,7 +374,7 @@ Ruff lint and formatting, Markdown lint, lock consistency and Git whitespace che
 
 ## Download the Windows test ZIP
 
-[Download the 0.9.0 portable ZIP](https://github.com/AlexStapleton/gridplayer/releases/download/v0.9.0-windows/GridPlayer-0.9.0-win64-browser-portable.zip) or [view the release and SHA-256 checksum](https://github.com/AlexStapleton/gridplayer/releases/tag/v0.9.0-windows). Extract the entire folder and start GridPlayer.exe. Keep portable_data in place.
+[Download the 0.10.0 portable ZIP](https://github.com/AlexStapleton/gridplayer/releases/download/v0.10.0-windows/GridPlayer-0.10.0-win64-browser-portable.zip) or [view the release and SHA-256 checksum](https://github.com/AlexStapleton/gridplayer/releases/tag/v0.10.0-windows). Extract the entire folder and start GridPlayer.exe. Keep portable_data in place.
 
 ### Build another test ZIP
 

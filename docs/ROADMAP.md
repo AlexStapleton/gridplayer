@@ -2,10 +2,13 @@
 
 ## Browser streams and Windows performance
 
+The [0.10.0 program review](plans/PROGRAM_AUDIT.md) tracks reproduced bugs, fixes, measurements and outstanding Windows checks.
+
 The [implementation tracker](plans/BROWSER_STREAMS.md#phase-progress) records what shipped, test results and remaining work for this fork. Phase numbers identify areas of work. A Windows build can include changes from several phases.
 
 ### Phase 1 — Browser discovery
 
+- [ ] [Trace the 0.9.0 discovery failure](plans/BROWSER_STREAMS.md#browser-discovery-investigation). Confirm whether Playwright ran and preserve its first failure when other resolvers also fail.
 - [x] Add opt-in Playwright discovery for authorized pages and keep the existing resolver order for other links.
 - [x] Limit concurrent browsers, isolate each lookup and close the browser before native playback.
 - [x] Hand HLS, DASH and direct media to the existing resolvers, proxy, MPV and VLC.
@@ -24,6 +27,8 @@ The [implementation tracker](plans/BROWSER_STREAMS.md#phase-progress) records wh
 - [x] Size Auto quality to the tile and add per-machine height limits and a [reproducible grid benchmark](plans/BROWSER_STREAMS.md#windows-11-validation).
 - [x] Add opt-in [performance profiles](plans/BROWSER_STREAMS.md#performance-profiles) for Auto, preserve manual choices and prefer compatible codecs on UHD 620.
 - [x] Add a grid dashboard, JSON export and a [local benchmark](plans/BROWSER_STREAMS.md#run-the-portable-benchmark) at 1, 4, 9 and 16 tiles. Verify cleanup on completion and cancellation.
+- [x] Add optional Windows private bytes, handle counts and dedicated and shared GPU memory to the dashboard and export peak readings per stage. Verify with simulated counters.
+- [x] Reuse available heights while sampling playback pressure. Refresh them on load and verify quality recovery and manual override with MPV and VLC.
 - [ ] On the Windows 11 T490 with UHD 620, compare 720p and 480p ceilings using MPV and VLC hardware decoding.
 - [ ] On the Windows 11 Ryzen 9950X3D with RTX 5070 Ti, compare unrestricted Auto with a 1080p ceiling.
 - [ ] At 1, 4, 9 and 16 tiles, record active decoder, CPU, GPU Video Decode, memory, dropped frames, stalls and startup time.
@@ -31,16 +36,29 @@ The [implementation tracker](plans/BROWSER_STREAMS.md#phase-progress) records wh
 
 ### Phase 4 — Live recovery and resource management
 
+**0.10.0 changes** — [YouTube recovery plan](plans/YOUTUBE_1440P.md#implementation-order)
+
+- [x] Prevent rejected cached URLs and late renewals from replacing newer results. Keep concurrent lookups shared.
+- [x] Try a compatible encoding at the same resolution before lowering quality. Preserve pinned formats and isolate each tile.
+- [x] Verify per-tile diagnostics, cancellation and default retry behavior under repeated refusals.
+
 - [x] Renew expired URLs and headers, share concurrent lookups and cancel discovery when a tile closes.
 - [x] Reject recognized incompatible HLS responses and retain recovery for transient failures. Verify other tiles continue playing.
 - [x] Resume a refused file range after a single URL renewal. Check the offset, total length and available file validator before continuing.
+- [x] Test a single lower-quality fallback for YouTube startup refusals on Best and Auto with generated MPV streams. Preserve fixed quality choices and identify refused tracks in reports.
+- [ ] [Investigate the second YouTube tile receiving HTTP 403 at startup](plans/BROWSER_STREAMS.md#youtube-startup-refusal-at-1440p). Compare playback alone, reversed order and lower quality.
+- [ ] [Validate dual 1440p playback](plans/YOUTUBE_1440P.md) on the RTX 5070 Ti and UHD 620 separately.
 - [ ] [Repeat the two-video YouTube seek test on Windows](plans/BROWSER_STREAMS.md#youtube-seek-retest). Check whether playback resumes after a forward or backward seek while the other tile advances.
 - [x] Offer optional quality reduction and recovery under sustained playback pressure.
 - [x] Recover a frozen live playlist after sustained buffering when the clock previously advanced. Keep paused and sync-held tiles out of recovery.
 - [x] Show per-tile playback state and slow repeated Auto quality upgrades after a failed promotion.
 - [x] Test discontinuities, audio synchronization, changes in media format after startup and repeated expiry. Compare native HLS where supported.
 - [x] Run at least 50 open, reload and close cycles per player. Check memory growth, remaining browser processes and the effect on neighboring tiles.
-- [ ] Investigate [private memory growth during repeated reloads](plans/BROWSER_STREAMS.md#phase-4-recovery-tests). Compare settled memory with and without browser discovery.
+- [x] Compare [settled memory during repeated reloads](plans/BROWSER_STREAMS.md#reload-memory-checks) with and without browser discovery on Linux. Release closed tiles’ proxy resources and verify Qt widget deletion.
+- [x] Run [50 browser cycles per player](plans/BROWSER_STREAMS.md#extended-browser-runs) with final 15-second readings and checks for retained tiles and proxy registrations.
+- [x] Compare private memory against the neighboring video alone and [remove cached sessions for directly matched Streamlink URLs](plans/BROWSER_STREAMS.md#streamlink-retention-and-memory-controls).
+- [ ] Repeat long runs with one driver at a time after the Streamlink change. Check anonymous memory, redirect handling and remaining cache objects.
+- [ ] Repeat 100-cycle direct and browser runs on Windows 11 with hardware decoding. Check private memory, GPU memory and handles after idle periods.
 - [ ] Run extended live grids on both Windows machines before adjusting timeout or retry defaults.
 
 ### Phase 5 — Windows distribution

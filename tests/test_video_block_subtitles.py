@@ -420,6 +420,13 @@ class TestPuttingTheSettingsIntoEffect:
 
         assert block.video_driver.times_set == [4200]
 
+    def test_external_audio_prevents_an_extra_seek_on_subtitle_change(self, tmp_path):
+        block = _block(tmp_path)
+        block.video_params.external_audio = [_file(tmp_path, "commentary.m4a")]
+        block.subtitles.set_track(0)
+        assert block.video_driver.tracks_set == [0]
+        assert block.video_driver.times_set == []
+
     def test_a_driver_that_shows_it_at_once_isnt_made_to_seek(self, tmp_path):
         block = _block(tmp_path)
         block.driver_class = VideoFrameMpv

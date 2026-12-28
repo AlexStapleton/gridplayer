@@ -11,6 +11,19 @@ def scenario(d):
 
     def inspect(dialog):
         d.check("benchmark enabled", dialog.run.isEnabled())
+        # Exercise the optional Windows row even on an offscreen Linux run.
+        counters = {
+            **dialog.monitor.sample(),
+            "private_mib": 125.5,
+            "gpu_dedicated_mib": 85,
+            "gpu_shared_mib": 30,
+            "handles": 123,
+        }
+        with patch.object(dialog.monitor, "sample", return_value=counters):
+            dialog.refresh()
+            d.check("private memory shown", "125.5 MiB" in dialog.info.text())
+            d.check("GPU memory shown", "85 MiB" in dialog.info.text())
+            d.check("process handles shown", "Handles 123" in dialog.info.text())
         clip = d.media.clips[0]
         with patch.object(
             performance.QFileDialog, "getOpenFileName", return_value=(str(clip), "")

@@ -567,6 +567,7 @@ class VideoBlock(QWidget):
         self._is_step_sync_due = False
 
         self._release_video_driver()
+        self.stream.release_streams()
 
         # whatever opens next brings chapters of its own, or none; and the
         # bookmarks are only marked once there is a length to mark them on
@@ -787,6 +788,8 @@ class VideoBlock(QWidget):
         # has no translator of its own
         message = translate("Video Error", error)
 
+        if not self.is_playing_file and self.stream.try_startup_alternative() is True:
+            return
         self.status.last_error = self.status.player_error(message, vlc_lines)
         self.status.set_text(message)
 

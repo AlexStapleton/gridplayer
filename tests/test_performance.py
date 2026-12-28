@@ -129,3 +129,99 @@ def test_tile_never_exports_source_or_assumes_hardware():
 
 def test_resource_check():
     assert _check_performance().status == CheckStatus.PASSED
+
+
+def test_windows_gpu_query_shares_buffers_and_filters_other_processes(mocker):
+    import ctypes as ct
+
+    from gridplayer.utils import performance
+
+    pdh = mocker.Mock()
+    mocker.patch.object(performance, "sys", NS(platform="win32"))
+    mocker.patch.object(ct, "windll", NS(pdh=pdh), create=True)
+
+    def open_query(_source, _user, query):
+        query._obj.value = 1
+        return 0
+
+    def add_counter(_query, path, _user, counter):
+        if "Dedicated" in path:
+            return 1  # Optional counter missing on this machine
+        counter._obj.value = 2 if "Shared" in path else 1
+        return 0
+
+    def item(pid, value, status=0):
+        return CounterItem(
+            f"pid_{pid}_luid_0_phys_0", CounterValue(status, value * 2**20)
+        )
+
+    engines = (CounterItem * 1)(
+        CounterItem("pid_4_luid_1_engtype_3D", CounterValue(0, 32))
+    )
+    memory = (CounterItem * 6)(
+        item(4, 200),
+        item(5, 10),
+        item(6, 80),
+        item(4, 7, 2),
+        item(4, -1),
+        item(4, float("nan")),
+    )
+
+    def read(counter, _flags, size, count, buf):
+        entries = memory if counter.value == 2 else engines
+        if size._obj.value < ct.sizeof(entries):
+            size._obj.value = ct.sizeof(entries)
+            return -2147481646  # PDH_MORE_DATA
+        ct.memmove(buf, entries, ct.sizeof(entries))
+        count._obj.value = len(entries)
+        return 0
+
+    pdh.PdhOpenQueryW.side_effect = open_query
+    pdh.PdhAddEnglishCounterW.side_effect = add_counter
+    pdh.PdhCollectQueryData.return_value = 0
+    pdh.PdhGetFormattedCounterArrayW.side_effect = read
+    gpu = performance.GPU()
+    expected = {"gpu_shared_mib": 210, "gpu_3d_percent": 32}
+    assert gpu.read({"4", "5"}) == expected
+    assert gpu.read({"4", "5"}) == expected
+    assert pdh.PdhCollectQueryData.call_count == 2
+    assert pdh.PdhGetFormattedCounterArrayW.call_count == 6
+    gpu.close()
+    gpu.close()
+    pdh.PdhCloseQuery.assert_called_once()
+    assert not gpu.buffers
+    assert gpu.read({"4"}) == {}
+
+
+def test_process_tree_memory_handles_and_peaks(mocker):
+    from gridplayer.utils import performance
+
+    def process(pid):
+        proc = mocker.MagicMock(pid=pid)
+        proc.cpu_times.return_value = NS(user=0, system=0)
+        proc.memory_info.return_value = NS(rss=100 * 2**20, private=pid * 2**20)
+        proc.num_handles.return_value = pid
+        proc.name.return_value = "gridplayer"
+        return proc
+
+    root, child = process(10), process(3)
+    root.children.return_value = [child]
+    mocker.patch.object(performance.psutil, "Process", return_value=root)
+    mocker.patch.object(performance, "GPU").return_value.read.return_value = {}
+    monitor = performance.Monitor()
+    first = monitor.sample()
+    assert first["private_mib"] == 13
+    assert first["handles"] == 13
+    assert first["rss_mib"] == 200
+    child.memory_info.side_effect = performance.psutil.NoSuchProcess(3)
+    last = monitor.sample()
+    assert "private_mib" not in last
+    assert "handles" not in last
+    first["gpu_dedicated_mib"] = 0
+    first["gpu_shared_mib"] = 70
+    last["gpu_shared_mib"] = 35
+    summary = summarize([{"resources": r, "tiles": []} for r in (first, last)])
+    assert summary["peak_private_mib"] == 13
+    assert summary["peak_handles"] == 13
+    assert summary["peak_gpu_shared_mib"] == 70
+    assert summary["peak_gpu_dedicated_mib"] == 0

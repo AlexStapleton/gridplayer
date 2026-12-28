@@ -581,6 +581,7 @@ class TestTheActionForAll:
 class TestHowAFailureIsSaid:
     def _screenshot(self, is_quiet):
         block = SimpleNamespace(
+            is_closing=False,
             show_overlay=MagicMock(),
             info_change=MagicMock(),
             _ctx=SimpleNamespace(commands=SimpleNamespace(warning=MagicMock())),
@@ -589,6 +590,16 @@ class TestHowAFailureIsSaid:
         screenshot._is_quiet = is_quiet
 
         return block, screenshot
+
+    @pytest.mark.parametrize("quiet", [True, False])
+    def test_late_result_does_not_touch_closed_tile(self, quiet):
+        block, screenshot = self._screenshot(is_quiet=quiet)
+        block.is_closing = True
+        screenshot._saved("frame.jpg")
+        screenshot._failed("disk full")
+        block.show_overlay.assert_not_called()
+        block.info_change.emit.assert_not_called()
+        block._ctx.commands.warning.assert_not_called()
 
     def test_one_video_gets_a_warning_with_the_reason(self):
         block, screenshot = self._screenshot(is_quiet=False)

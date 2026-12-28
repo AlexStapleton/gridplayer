@@ -28,12 +28,25 @@ class StreamProxyManager(ManagerBase):
     def commands(self):
         return {
             "add_stream": self.cmd_add_stream,
+            "release_stream": self.cmd_release_stream,
             "stream_sample": self.cmd_stream_sample,
             "stream_failure": self.cmd_stream_failure,
+            "renewed_streams": self.cmd_renewed_streams,
         }
 
     def cmd_add_stream(self, stream: Stream) -> str:
         return self.stream_proxy.add_stream(stream)
+
+    def cmd_release_stream(self, url: str):
+        with self._stream_proxy_lock:
+            proxy = self._stream_proxy
+        if proxy:
+            proxy.server.release_stream(url)
+
+    def cmd_renewed_streams(self, url):
+        with self._stream_proxy_lock:
+            proxy = self._stream_proxy
+        return proxy.server.renewed_streams(url) if proxy else None
 
     def cmd_stream_sample(self, url):
         with self._stream_proxy_lock:

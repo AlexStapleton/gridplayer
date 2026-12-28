@@ -6,7 +6,7 @@
 
 ## Windows x64 fork
 
-[Download GridPlayer 0.9.0 portable](https://github.com/AlexStapleton/gridplayer/releases/download/v0.9.0-windows/GridPlayer-0.9.0-win64-browser-portable.zip) · [Performance profiles and benchmark](docs/plans/BROWSER_STREAMS.md#performance-profiles) · [Roadmap](docs/ROADMAP.md)
+[Download GridPlayer 0.10.0 portable](https://github.com/AlexStapleton/gridplayer/releases/download/v0.10.0-windows/GridPlayer-0.10.0-win64-browser-portable.zip) · [Performance profiles and benchmark](docs/plans/BROWSER_STREAMS.md#performance-profiles) · [Roadmap](docs/ROADMAP.md)
 
 Extract the entire ZIP and run GridPlayer.exe. Optional browser discovery uses Microsoft Edge. The original project links below point to upstream releases.
 

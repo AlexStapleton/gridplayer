@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from gridplayer.dialogs.playback_stats import safe_report
+from gridplayer.dialogs.playback_stats import safe_fields
 from gridplayer.models import performance
 from gridplayer.models.video import Video
 from gridplayer.params.static import VideoEndAction, VideoInitialState
@@ -38,6 +38,10 @@ def summarize(samples):
         values = [s["resources"][key] for s in samples if key in s["resources"]]
         if values:
             result[key] = round(mean(values), 1)
+    for key in ("private_mib", "gpu_dedicated_mib", "gpu_shared_mib", "handles"):
+        values = [s["resources"][key] for s in samples if key in s["resources"]]
+        if values:
+            result[f"peak_{key}"] = max(values)
     for key in ("drops", "stalls"):
         # A counter can reset when the clip loops. Do not turn a missing
         # reading into a report of zero dropped frames.
@@ -94,7 +98,7 @@ def tile_report(block):
             data["width"], data["video_height"] = track.video_dimensions
             data["fps"] = track.fps
             codec = (track.codec or "").lower()
-    report = json.loads(safe_report(data))
+    report = safe_fields(data)
     report.pop("attempts")
     if codec in {
         "avc1",
@@ -356,6 +360,21 @@ class PerformanceDialog(QDialog):
         def percent(key):
             return f"{usage[key]}%" if key in usage else "—"
 
+        memory_line = ""
+        if any(
+            k in usage
+            for k in ("private_mib", "gpu_dedicated_mib", "gpu_shared_mib", "handles")
+        ):
+            memory_line = "\n" + (
+                translate(
+                    "Performance",
+                    "Private memory %1 MiB · Dedicated GPU %2 MiB · Shared GPU %3 MiB · Handles %4",
+                )
+                .replace("%1", str(usage.get("private_mib", "—")))
+                .replace("%2", str(usage.get("gpu_dedicated_mib", "—")))
+                .replace("%3", str(usage.get("gpu_shared_mib", "—")))
+                .replace("%4", str(usage.get("handles", "—")))
+            )
         self.info.setText(
             translate(
                 "Performance",
@@ -371,6 +390,7 @@ class PerformanceDialog(QDialog):
             .replace("%7", percent("gpu_videodecode_percent"))
             .replace("%8", percent("gpu_3d_percent"))
             .replace("%9", str(usage.get("system_receive_mbps", "—")))
+            + memory_line
         )
         self.table.setRowCount(len(tiles))
         for i, t in enumerate(tiles):
@@ -391,9 +411,12 @@ class PerformanceDialog(QDialog):
                 t.get("first_frame_ms"),
             )
             for j, value in enumerate(row):
-                self.table.setItem(
-                    i, j, QTableWidgetItem(str(value) if value is not None else "—")
-                )
+                text = str(value) if value is not None else "—"
+                item = self.table.item(i, j)
+                if item is None:
+                    self.table.setItem(i, j, QTableWidgetItem(text))
+                elif item.text() != text:
+                    item.setText(text)
         if self.ids:
             self.measure(blocks, self.report["current"])
 

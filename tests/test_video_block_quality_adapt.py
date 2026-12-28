@@ -519,3 +519,161 @@ def test_profile_applies_to_physical_pixels_and_leaves_manual_alone(mocker):
     block.stream.load_quality("1080p")
     block.stream._adapt()
     assert block.stream.quality_playing == "1080p"
+
+
+def _refused(mocker, quality=STREAM_QUALITY_BEST, status=403, sound=False):
+    from gridplayer.utils.video_errors import ProxyFailure
+
+    block = _block(mocker, quality=quality, playing="1440p", pane_height=1440)
+    block.youtube_id = "local-video"
+    block.is_live = block.is_stopped = False
+    block.streams["1440p"] = Stream(url="http://host/high", protocol="http")
+    stream = block.stream
+    stream.transport = "http_hls"
+    stream._proxied_urls = ("video", "sound")
+    stream._sound_url = "sound"
+    failure = ProxyFailure(url="http://example.org/?private=secret", status=status)
+    failed = "sound" if sound else "video"
+    block._ctx.commands.stream_failure.side_effect = lambda url: (
+        failure if url == failed else None
+    )
+    return block
+
+
+@pytest.mark.parametrize("quality", [STREAM_QUALITY_BEST, STREAM_QUALITY_AUTO])
+def test_startup_refusal_keeps_preference_and_caps_only_this_load(
+    mocker, quality, caplog
+):
+    block = _refused(mocker, quality)
+    stream = block.stream
+    assert stream.try_startup_alternative()
+    assert stream.refused_height == 1440
+    assert stream.refused_track == "video"
+    assert "secret" not in caplog.text
+    assert stream.quality_playing == "1080p"
+    assert block.video_params.stream_quality == quality
+    assert not stream.try_startup_alternative()
+    block.reset.assert_called_once_with(is_link_kept=True)
+    stream.begin_resolution("http://example.com/a.mp4")
+    stream.load_quality(quality)
+    assert stream.quality_playing == "1440p"
+    assert not stream.refused_track
+    assert stream.refused_height is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "manual",
+        "audio",
+        "after_start",
+        "live",
+        "other",
+        "missing",
+        "rate_limit",
+        "stale",
+        "stopped",
+        "closing",
+    ],
+)
+def test_no_quality_change_for_unrelated_errors(mocker, case):
+    block = _refused(
+        mocker,
+        quality="1440p" if case == "manual" else STREAM_QUALITY_BEST,
+        status=429 if case == "rate_limit" else 403,
+        sound=case == "audio",
+    )
+    stream = block.stream
+    if case == "after_start":
+        stream.first_frame_ms = 0
+    elif case == "other":
+        block.youtube_id = None
+    elif case == "missing":
+        block.streams = Streams({"1440p": block.streams["1440p"]})
+    elif case == "stale":
+        stream._loaded_at = float("inf")
+    elif case in {"live", "stopped", "closing"}:
+        setattr(block, "is_" + case, True)
+    assert not stream.try_startup_alternative()
+    if case == "audio":
+        assert stream.refused_track == "audio"
+    block.reset.assert_not_called()
+
+
+@pytest.mark.parametrize("quality", [STREAM_QUALITY_AUTO, STREAM_QUALITY_BEST])
+def test_single_same_height_attempt_before_one_lower_quality(mocker, quality):
+    from gridplayer.utils.video_errors import ProxyFailure
+
+    block = _refused(mocker, quality)
+    stream = block.stream
+    renewed = _streams()
+    renewed["1440p [avc1]"] = Stream("alternate", "http", video_codec="avc1")
+    renewed["1440p"] = Stream("renewed", "http", video_codec="vp09")
+    block._ctx.commands.renewed_streams.return_value = renewed
+    block._ctx.commands.add_stream.return_value = "video"
+    block._ctx.commands.stream_failure.side_effect = lambda url: (
+        ProxyFailure(url, status=403) if url == "video" else None
+    )
+    assert stream.try_startup_alternative()
+    assert stream.quality_playing == "1440p [avc1]"
+    assert stream.try_startup_alternative()
+    assert stream.quality_playing == "1080p"
+    assert not stream.try_startup_alternative()
+    assert block.reset.call_count == 2
+    assert block.video_params.stream_quality == quality
+
+
+def test_alternate_keeps_selected_sound_and_prefers_supported_codec(mocker):
+    mocker.patch("gridplayer.models.performance.hardware", return_value="UHD 620")
+    block = _refused(mocker)
+
+    def video(codec, language):
+        sound = Stream("audio", "http", language=language, is_audio_only=True)
+        return Stream(
+            codec, "http", video_codec=codec, audio_tracks=Streams({"sound": sound})
+        )
+
+    block.streams["1440p"] = video("vp09", "en")
+    block.streams["1440p [de]"] = video("hevc", "de")
+    block.streams["1440p [av01]"] = video("av01", "en")
+    block.streams["1440p [avc1]"] = video("avc1", "en")
+    assert block.stream.try_startup_alternative()
+    assert block.stream.quality_playing == "1440p [avc1]"
+
+
+def test_release_video_when_audio_registration_fails(mocker):
+    block = _block(mocker)
+    video = Stream("video", "http")
+    audio = Stream("sound", "http", is_audio_only=True)
+    block.driver_class = mocker.Mock()
+    block.driver_class.streams_to_open.return_value = video, ("sound", audio)
+    commands = block._ctx.commands
+    commands.add_stream.side_effect = ["video-url", RuntimeError("audio failed")]
+    with pytest.raises(RuntimeError, match="audio failed"):
+        block.stream._add_to_proxy(video)
+    commands.release_stream.assert_called_once_with("video-url")
+
+
+def test_pressure_scans_available_heights_once_per_load(mocker):
+    Settings().set("streaming/auto_pressure", True)
+    block = _block(mocker, playing="1080p")
+    block.is_stopped = block.sync.is_held = False
+    block.is_video_initialized = True
+    block.buffering.is_waiting = True
+    block.video_driver.video_driver.playback_stats.return_value.dropped = None
+    stream = block.stream
+    stream._adapt_timer.isActive.return_value = False
+    mocker.patch.object(stream, "_adapt")
+    scan = mocker.spy(block.streams, "for_language")
+    stream.watch_pressure()
+    for _ in range(3):
+        stream._sample_pressure()
+    scan.assert_called_once()
+    assert stream.pressure_limit == 720
+    stream._adapt.assert_called_once()
+
+    block.streams = Streams({name: block.streams[name] for name in ("360p", "1080p")})
+    stream.watch_pressure()
+    for _ in range(3):
+        stream._sample_pressure()
+    assert stream.pressure_limit == 360

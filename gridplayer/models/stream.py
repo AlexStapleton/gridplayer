@@ -1,6 +1,7 @@
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Optional
 
 from gridplayer.params.static import URLResolver
@@ -53,6 +54,8 @@ class StreamOrigin:
     headers: HashableDict | None = None
     browser_feed: str = ""
     resolver: URLResolver | None = None
+    # Share renewal across the tracks of one YouTube lookup only.
+    generation: int = 0
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,7 @@ class Stream:
     rendition: str | None = None
     # and its sound by the languages asked for, as they're typed in the settings
     languages_asked: str = ""
+    format_id: str | None = None
 
     @property
     def is_adaptive(self) -> bool:
@@ -199,33 +203,33 @@ class Streams:
     def audio_only_streams(self) -> dict[str, Stream]:
         return {k: v for k, v in self.streams.items() if v.is_audio_only}
 
+    def _end(self, *, best: bool, audio_only: bool = False):
+        # Resolver order defines Best and Worst. Keep the first audio
+        # option as a fallback for lists without video.
+        items = self.streams.items()
+        fallback = None
+        for name, stream in reversed(items) if best else items:
+            if stream.is_audio_only == audio_only:
+                return name, stream
+            if not audio_only and fallback is None:
+                fallback = name, stream
+        return fallback
+
     @property
     def best_audio_only(self) -> tuple[str, Stream] | None:
-        if not self.audio_only_streams:
-            return None
-
-        return list(self.audio_only_streams.items())[-1]
+        return self._end(best=True, audio_only=True)
 
     @property
     def worst_audio_only(self) -> tuple[str, Stream] | None:
-        if not self.audio_only_streams:
-            return None
-
-        return next(iter(self.audio_only_streams.items()))
+        return self._end(best=False, audio_only=True)
 
     @property
     def best(self) -> tuple[str, Stream]:
-        if self.video_streams:
-            return list(self.video_streams.items())[-1]
-
-        return self.best_audio_only
+        return self._end(best=True)
 
     @property
     def worst(self) -> tuple[str, Stream]:
-        if self.video_streams:
-            return next(iter(self.video_streams.items()))
-
-        return self.worst_audio_only
+        return self._end(best=False)
 
     @property
     def languages(self) -> tuple[str, ...]:
@@ -318,42 +322,42 @@ class Streams:
         the pane can show, so the smallest one that is not is the best deal.
         """
 
-        # A sparse ladder might jump straight from 480p to 1080p.
-        # Clamping the pane height alone would overshoot a 720p limit.
-        fallback = None
-        for quality, stream in self.video_streams.items():
-            stream_height = _quality_height(quality)
-            if stream_height is None:
+        # Resolvers can group formats by codec. A higher resolution may
+        # appear before a cheaper one that fills the pane just as well.
+        fit = smaller = oversized = None
+        for quality, stream in self.items():
+            if stream.is_audio_only:
                 continue
-
-            if max_height > 0:
-                if stream_height > max_height:
-                    # No smaller size yet. Keep the cheapest oversized
-                    # video in case none of the offered sizes fits.
-                    if fallback is None:
-                        fallback = quality, stream
-                    continue
-                fallback = quality, stream
-
-            if stream_height >= height:
+            size = _quality_height(quality)
+            if size is None:
+                continue
+            if max_height > 0 and size > max_height:
+                if oversized is None or size < oversized[0]:
+                    oversized = size, quality, stream
+            elif size == height:
                 return quality, stream
+            elif size > height:
+                if fit is None or size < fit[0]:
+                    fit = size, quality, stream
+            elif smaller is None or size >= smaller[0]:
+                smaller = size, quality, stream
 
-        return fallback or self.best
+        choice = fit or smaller or oversized
+        return choice[1:] if choice else self.best
 
     def by_quality(self, quality: str) -> tuple[str, Stream]:
         # the worst ones are no longer offered anywhere, but they are still
         # in playlists and settings files that were written while they
         # were, and reading one of those as "best" would answer someone
         # who asked for the cheapest rung with the dearest one
-        standard_quality_map = {
-            "best": self.best,
-            "worst": self.worst,
-            "best_audio_only": self.best_audio_only,
-            "worst_audio_only": self.worst_audio_only,
-        }
-
-        if standard_quality_map.get(quality):
-            return standard_quality_map[quality]
+        if quality == "best":
+            return self.best
+        if quality == "worst":
+            return self.worst
+        if quality == "best_audio_only" and (audio := self.best_audio_only):
+            return audio
+        if quality == "worst_audio_only" and (audio := self.worst_audio_only):
+            return audio
 
         if self.streams.get(quality):
             return quality, self.streams[quality]
@@ -389,6 +393,7 @@ def _is_language_neutral(stream: Stream) -> bool:
     return stream.language is None and bool(stream.audio_tracks)
 
 
+@lru_cache(maxsize=512)
 def _quality_height(quality: str) -> int | None:
     """How tall a stream a quality code promises, where it says so at all.
 

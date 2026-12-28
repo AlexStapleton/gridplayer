@@ -794,6 +794,11 @@ class SubtitleControl(VideoBlockPart):
             # enough for the wait to matter
             return
 
+        # VLC may jump back to the point where the external audio was
+        # attached on this extra seek. Let the next subtitle arrive normally.
+        if self._block.video_params.external_audio:
+            return
+
         self._block.video_driver.set_time(self._block.time)
 
     @property

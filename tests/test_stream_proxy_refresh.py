@@ -19,12 +19,14 @@ from gridplayer.models.stream import (
     StreamSessionOpts,
 )
 from gridplayer.utils.stream_proxy.fragments import fragment_url
+from gridplayer.utils.stream_proxy.segment import SegmentInfo
 from gridplayer.utils.stream_proxy.server import (
     ProxyRequestHandler,
     StreamProxyServer,
     _pick_stream,
 )
 from gridplayer.utils.url_resolve.static import ResolvedVideo
+from gridplayer.utils.video_errors import ProxyFailure
 
 SESSION = StreamSessionOpts(service="test", session_headers=HashableDict({}))
 
@@ -515,3 +517,171 @@ def test_slow_refresh_cannot_overwrite_newer_mapping(proxy, mocker):
     mocker.patch.object(server, "_refresh_source", side_effect=concurrent_refresh)
     assert server.refresh_stream(key, stale=stream) is latest
     assert server.get_stream(key) is latest
+
+
+def test_new_youtube_lookup_cannot_replay_rejected_renewal(proxy, upstream, mocker):
+    clock = mocker.patch("gridplayer.utils.stream_proxy.server.time")
+    clock.monotonic.return_value = 1
+    upstream.replies = dict.fromkeys(("/a", "/b", "/c"), (403, b"expired"))
+    upstream.replies["/d"] = (200, b"fresh")
+
+    def video(path):
+        return Stream(
+            url=_upstream_url(upstream, path), protocol="http", session=SESSION
+        )
+
+    results = [
+        ResolvedVideo("t", False, Streams({"1440p": video(path)}))
+        for path in ("/b", "/d")
+    ]
+    server = proxy(mocker.Mock(side_effect=results))
+
+    def open_video(path, generation):
+        origin = StreamOrigin(PAGE_URL, "1440p", generation=generation)
+        url = server.add_stream(replace(video(path), origin=origin))
+        return requests.get(url, timeout=5)
+
+    assert open_video("/a", 1).status_code == 403
+    clock.monotonic.return_value += 2
+    assert open_video("/c", 2).content == b"fresh"
+    assert upstream.requested == ["/a", "/b", "/c", "/d"]
+
+
+def test_youtube_split_tracks_share_lookup_but_late_result_stays_isolated(proxy):
+    entered = Event()
+    release = Event()
+    old = Streams({"1440p": _dash_stream("old")})
+    new = Streams({"1440p": _dash_stream("new")})
+    calls = []
+
+    def resolve(url, headers):
+        calls.append(url)
+        if len(calls) == 1:
+            entered.set()
+            assert release.wait(5)
+            return ResolvedVideo("old", False, old)
+        return ResolvedVideo("new", False, new)
+
+    server = proxy(resolve)
+    origin = StreamOrigin(PAGE_URL, "1440p", generation=1)
+    latest = replace(origin, generation=2)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(server._refresh_source, origin)
+        try:
+            assert entered.wait(5)
+            assert server._refresh_source(latest) is new
+        finally:
+            release.set()
+        assert pending.result() is old
+    assert server._refresh_source(replace(latest, audio_track="sound")) is new
+    assert len(calls) == 2
+
+
+def test_youtube_file_renewal_requires_same_representation():
+    source = Stream(
+        "old",
+        "http",
+        video_codec="vp09",
+        format_id="271",
+        origin=StreamOrigin(PAGE_URL, "1440p", generation=1),
+    )
+    fresh = replace(source, url="new", origin=None)
+    assert _pick_stream(Streams({"1440p": fresh}), source) == fresh
+    assert _pick_stream(Streams({"1080p": fresh}), source) is None
+    for mismatch in ({"format_id": "248"}, {"video_codec": "av01"}, {"language": "de"}):
+        assert (
+            _pick_stream(Streams({"1440p": replace(fresh, **mismatch)}), source) is None
+        )
+    sound = replace(
+        source,
+        origin=replace(source.origin, audio_track="English"),
+        is_audio_only=True,
+        video_codec=None,
+        format_id="140",
+        language="en",
+    )
+    dubbed = replace(sound, language="de")
+    assert (
+        _pick_stream(
+            Streams(
+                {"1440p": replace(fresh, audio_tracks=Streams({"German": dubbed}))}
+            ),
+            sound,
+        )
+        is None
+    )
+
+
+def test_close_one_player_keeps_shared_session_alive(proxy, upstream, mocker):
+    server = proxy()
+    upstream.replies["/clip"] = (200, b"media")
+    stream = Stream(
+        url=_upstream_url(upstream, "/clip"),
+        protocol="http",
+        session=SESSION,
+        origin=StreamOrigin(PAGE_URL, "best"),
+    )
+    first, second = server.register_stream(stream), server.register_stream(stream)
+    query = _query(first)
+    assert query["session_id"] == _query(second)["session_id"]
+    closed = Event()
+    session = server.get_session(query["session_id"])
+    original_close = session.close
+
+    def close_session():
+        original_close()
+        closed.set()
+
+    close = mocker.patch.object(session, "close", side_effect=close_session)
+
+    server.release_stream(first)
+    server.release_stream(first)
+    close.assert_not_called()
+    assert server.get_stream(query["stream_id"]) is None
+    assert requests.get(first, timeout=3).status_code == 404
+    assert requests.get(second, timeout=3).content == b"media"
+    server.release_stream(second)
+    assert closed.wait(3)
+    close.assert_called_once()
+
+
+def test_release_drains_active_requests_and_cleans_up_children(proxy):
+    server = proxy()
+    stream = _dash_stream("http://source/chunk")
+    url = server.register_stream(stream)
+    query = _query(url)
+    with server.serving(query) as accepted:
+        assert accepted
+        server.release_stream(url)
+        assert requests.get(url, timeout=3).status_code == 404
+        assert server.get_session(query["session_id"]) is not None
+        # A response already in progress can still register its children.
+        child = server.add_fragments(stream, ["0"])[0]
+        assert _query(child)["owner"] == query["owner"]
+        server.add_base("http://source/live/", SESSION)
+        server.note_failure(query, ProxyFailure(url="", status=403))
+        server.note_sample(query, SegmentInfo("video/mp4", "MP4", 42, 1))
+        assert server._bases
+        assert server._streams
+        assert server._failures
+        assert server._samples
+
+    assert not server._playbacks
+    assert not server._sessions
+    assert not server._streams
+    assert not server._bases
+    assert not server._failures
+    assert not server._samples
+
+
+def test_idle_server_expires_formats_without_another_lookup(proxy, mocker):
+    clock = mocker.patch("gridplayer.utils.stream_proxy.server.time")
+    clock.monotonic.return_value = 1.0
+    video = ResolvedVideo("t", False, Streams({"best": _dash_stream("fresh")}))
+    server = proxy(mocker.Mock(return_value=video))
+    assert server._refresh_source(StreamOrigin(PAGE_URL, "best")) is video.streams
+    server.service_actions()
+    assert server._renewals
+    clock.monotonic.return_value += 60
+    server.service_actions()
+    assert not server._renewals

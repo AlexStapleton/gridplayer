@@ -33,7 +33,9 @@ class StreamSession:
         self._stream_session = stream_session
         self._server = server
 
-        self._session = Streamlink()
+        # The resolver already picked the stream. Relay requests need the
+        # HTTP transport and stream classes only.
+        self._session = Streamlink(plugins_builtin=False)
 
         self._settings_stamp = session_stamp()
 
@@ -42,6 +44,9 @@ class StreamSession:
     @property
     def options(self) -> StreamSessionOpts:
         return self._stream_session
+
+    def close(self):
+        self._session.http.close()
 
     def get_stream(self, stream: Stream):
         self._sync_settings()
@@ -64,7 +69,7 @@ class StreamSession:
     def _sync_settings(self) -> None:
         """Pick up settings that were edited since this session was made.
 
-        A session is kept for as long as the proxy runs and shared by every
+        A session can outlive a settings change and be shared by every
         stream from the same service, so a login added or taken away, or a
         proxy switched on, would otherwise not be noticed until a restart.
         """

@@ -60,6 +60,17 @@ _BODY_LENGTH_HEADERS = frozenset({"content-length", "transfer-encoding"})
 
 
 @dataclasses.dataclass
+class _Playback:
+    """One URL handed to the player and everything its playlists generate."""
+
+    streams: set[str] = dataclasses.field(default_factory=set)
+    sessions: set[str] = dataclasses.field(default_factory=set)
+    bases: set[str] = dataclasses.field(default_factory=set)
+    active: int = 0
+    closed: bool = False
+
+
+@dataclasses.dataclass
 class _Renewal:
     lock: Lock = dataclasses.field(default_factory=Lock)
     expires_at: float | None = None
@@ -103,7 +114,7 @@ class StreamProxyServer(LocalHTTPServer):
         self._streams: dict[str, Stream] = {}
 
         self._bases_lock = Lock()
-        self._bases: dict[str, tuple[str, str]] = {}
+        self._bases: dict[str, tuple[str, str, str]] = {}
 
         # what each stream a video was handed last could not be fetched for,
         # for the video that failed on it to say why. Not by session: one
@@ -115,13 +126,17 @@ class StreamProxyServer(LocalHTTPServer):
         # the stream a video was handed that the request this thread serves
         # is part of, for the URLs written into what it serves to say so too
         self._serving = local()
+        self._playbacks: dict[str, _Playback] = {}
+        self._playback_lock = Lock()
 
         # resolving a source again is slow, so one thread does it while the
         # rest of the burst waits and then reuses the result
         self._resolve_source = resolve_source
         self._refresh_lock = Lock()
+        self._next_expiry = float("inf")
         self._renewals: dict[
-            tuple[str, URLResolver | None, str, frozenset[tuple[str, str]]], _Renewal
+            tuple[str, URLResolver | None, str, frozenset[tuple[str, str]], int],
+            _Renewal,
         ] = {}
 
         self._ns_uuid = uuid4()
@@ -133,6 +148,47 @@ class StreamProxyServer(LocalHTTPServer):
 
     def generate_id(self, token):
         return str(uuid3(self._ns_uuid, str(hash(token))))
+
+    def register_stream(self, stream: Stream) -> str:
+        """Create a player-owned URL. Child requests inherit the same owner."""
+        owner = "tile-" + uuid4().hex
+        with self._playback_lock:
+            self._playbacks[owner] = _Playback()
+        try:
+            with self.serving({"owner": owner}):
+                return self.add_stream(stream)
+        except Exception:
+            self._release(owner)
+            raise
+
+    def release_stream(self, url: str) -> None:
+        self._release(_parse_request(url).get("owner", ""))
+
+    def _release(self, owner: str) -> None:
+        with self._playback_lock:
+            playback = self._playbacks.get(owner)
+            if playback is None:
+                return
+            playback.closed = True
+            if playback.active:
+                return
+            del self._playbacks[owner]
+            # Only the last user of a shared session closes its HTTP pool.
+            with self._sessions_lock:
+                for other in self._playbacks.values():
+                    playback.sessions.difference_update(other.sessions)
+                sessions = [self._sessions.pop(key) for key in playback.sessions]
+        with self._streams_lock:
+            for key in playback.streams:
+                self._streams.pop(key, None)
+        with self._bases_lock:
+            for key in playback.bases:
+                self._bases.pop(key, None)
+        with self._failures_lock:
+            self._failures.pop(owner, None)
+            self._samples.pop(owner, None)
+        for session in sessions:
+            session.close()
 
     def add_stream(
         self, stream: Stream, fragment: str | None = None, *, hls_segment=False
@@ -202,6 +258,8 @@ class StreamProxyServer(LocalHTTPServer):
 
         with self._bases_lock:
             self._bases[base_id] = (base_url, session_id, owner)
+            if playback := self._playback():
+                playback.bases.add(base_id)
 
         return f"{self.base_url}{DASH_RELAY_PREFIX}{base_id}/"
 
@@ -248,12 +306,32 @@ class StreamProxyServer(LocalHTTPServer):
     def serving(self, query: dict[str, str]):
         """While a request is served, for what it hands out to be its own."""
 
-        self._serving.owner = _owner_of(query)
-
+        owner = _owner_of(query)
+        with self._playback_lock:
+            playback = self._playbacks.get(owner)
+            if playback and not playback.closed:
+                playback.active += 1
+            elif owner.startswith("tile-"):
+                playback = None
+        if owner.startswith("tile-") and playback is None:
+            yield False
+            return
+        previous = self._owner(), self._playback()
+        self._serving.owner = owner
+        self._serving.playback = playback
         try:
-            yield
+            yield True
         finally:
-            self._serving.owner = None
+            self._serving.owner, self._serving.playback = previous
+            if playback:
+                with self._playback_lock:
+                    playback.active -= 1
+                    release = playback.closed and not playback.active
+                if release:
+                    self._release(owner)
+
+    def _playback(self) -> _Playback | None:
+        return getattr(self._serving, "playback", None)
 
     def note_failure(self, query: dict[str, str], failure: ProxyFailure) -> None:
         with self._failures_lock:
@@ -374,52 +452,87 @@ class StreamProxyServer(LocalHTTPServer):
         return self.get_session(self._add_session(options))
 
     def _add_session(self, stream_session) -> str:
-        session_id = self.generate_id(stream_session)
-
+        playback = self._playback()
+        session_id = self.generate_id((bool(playback), stream_session))
         with self._sessions_lock:
-            if self._sessions.get(session_id) is None:
+            if session_id not in self._sessions:
                 self._sessions[session_id] = StreamSession(
                     stream_session=stream_session, server=self
                 )
-
+            if playback:
+                playback.sessions.add(session_id)
         return session_id
 
     def _add_stream(self, stream: Stream) -> str:
-        stream_id = self.generate_id(stream)
+        playback = self._playback()
+        stream_id = self.generate_id((self._owner(), stream) if playback else stream)
 
         with self._streams_lock:
             if self._streams.get(stream_id) is None:
                 self._streams[stream_id] = stream
+                if playback:
+                    playback.streams.add(stream_id)
 
         return stream_id
 
-    def _refresh_source(self, origin: StreamOrigin) -> Streams | None:
+    @staticmethod
+    def _renewal_key(origin: StreamOrigin):
         # Qualities share a lookup, but the same page with a different
         # referrer or user agent can resolve to a different signed stream.
-        key = (
+        return (
             origin.url,
             origin.resolver,
             origin.browser_feed,
             frozenset((origin.headers or {}).items()),
+            origin.generation,
         )
+
+    def renewed_streams(self, url: str) -> Streams | None:
+        """Read an already completed lookup without blocking the GUI on a worker."""
+        stream = self.get_stream(_parse_request(url).get("stream_id", ""))
+        if not stream or not stream.origin or not stream.origin.generation:
+            return None
         with self._refresh_lock:
-            now = time.monotonic()
-            # Drop expired results and their locks together. An in-flight
-            # resolution has no expiry until it finishes.
-            self._renewals = {
-                source: entry
-                for source, entry in self._renewals.items()
-                if entry.expires_at is None or entry.expires_at > now
-            }
+            entry = self._renewals.get(self._renewal_key(stream.origin))
+            if entry and entry.expires_at and entry.expires_at > time.monotonic():
+                return entry.streams
+        return None
+
+    def service_actions(self):
+        # The server already wakes for shutdown checks. Reclaim cached formats
+        # even if the viewer never opens another stream.
+        super().service_actions()
+        with self._refresh_lock:
+            self._expire_renewals()
+
+    def _expire_renewals(self):
+        now = time.monotonic()
+        if now < self._next_expiry:
+            return
+        self._next_expiry = float("inf")
+        for key, entry in list(self._renewals.items()):
+            if entry.expires_at is None:  # still resolving
+                continue
+            if entry.expires_at <= now:
+                del self._renewals[key]
+            else:
+                self._next_expiry = min(self._next_expiry, entry.expires_at)
+
+    def _refresh_source(self, origin: StreamOrigin) -> Streams | None:
+        key = self._renewal_key(origin)
+        with self._refresh_lock:
+            self._expire_renewals()
             entry = self._renewals.setdefault(key, _Renewal())
 
         with entry.lock:
             if entry.expires_at is None:
+                self._log.debug("Fresh renewal for lookup %d", origin.generation)
                 entry.streams = self._resolve_streams(origin)
                 with self._refresh_lock:
                     entry.expires_at = time.monotonic() + REFRESH_COOLDOWN
+                    self._next_expiry = min(self._next_expiry, entry.expires_at)
             else:
-                self._log.debug("Reusing the source resolved a moment ago")
+                self._log.debug("Sharing renewal for lookup %d", origin.generation)
 
             return entry.streams
 
@@ -523,6 +636,15 @@ def _pick_stream(streams: Streams, stream: Stream) -> Stream | None:
 
     fresh_stream = _pick_same_half(streams, stream)
 
+    if fresh_stream is not None and stream.origin.generation:
+        if (
+            fresh_stream.video_codec != stream.video_codec
+            or fresh_stream.format_id != stream.format_id
+            or fresh_stream.language != stream.language
+            or fresh_stream.is_audio_only != stream.is_audio_only
+        ):
+            return None
+
     if fresh_stream is not None and stream.protocol == "http":
         return fresh_stream.as_file()
 
@@ -542,6 +664,9 @@ def _pick_stream(streams: Streams, stream: Stream) -> Stream | None:
 def _pick_same_half(streams: Streams, stream: Stream) -> Stream | None:
     origin = stream.origin
 
+    # A guessed format is unsafe for an open file, especially at a byte offset.
+    if origin.generation and origin.quality not in streams:
+        return None
     quality = streams.by_quality(origin.quality)
 
     if quality is None:
@@ -550,6 +675,11 @@ def _pick_same_half(streams: Streams, stream: Stream) -> Stream | None:
     _, fresh_stream = quality
 
     if origin.audio_track is not None:
+        if origin.generation and (
+            not fresh_stream.audio_tracks
+            or origin.audio_track not in fresh_stream.audio_tracks
+        ):
+            return None
         return _pick_audio_track(fresh_stream, origin.audio_track)
 
     if stream.audio_tracks is None and fresh_stream.audio_tracks is not None:
@@ -608,8 +738,10 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
         super().__init__(*args, **kwargs)
 
     def log_message(self, format, *args):
-        message = f"{self.address_string()} - {format % args}"
-        self._log.debug(message)
+        """Suppress raw request lines containing signed URLs and credentials."""
+
+    def log_request(self, code="-", size="-"):
+        self._log.debug("Proxy response status=%s", code)
 
     def handle_one_request(self):
         self._is_response_started = False
@@ -626,29 +758,24 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
 
         request_headers = _filter_request_headers(dict(req.headers))
 
-        self._log.debug(f"Received request: {req.path}\n{request_headers}")
-
         try:
             query = self.server.dash_query(req.path) or _parse_request(req.path)
         except ValueError as err:
             self._log.error(f"Invalid request: {err}")
             self.send_error(HTTPStatus.BAD_REQUEST, "Invalid request")
             return
-        except LookupError as err:
-            self._log.error(f"Cannot serve stream: {err}")
+        except LookupError:
+            self._log.error("Cannot serve unknown DASH base")
             self.send_error(HTTPStatus.NOT_FOUND)
             return
 
         session_id = query.get("session_id", "")
 
-        stream_session = self.server.get_session(session_id)
-
-        if stream_session is None:
-            self._log.error(f"Session {session_id} not found")
-            self.send_error(HTTPStatus.NOT_FOUND)
-            return
-
-        with self.server.serving(query):
+        with self.server.serving(query) as accepted:
+            stream_session = self.server.get_session(session_id) if accepted else None
+            if stream_session is None:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
             self._serve_stream(stream_session, query, request_headers)
 
     def _serve_stream(self, stream_session, query, request_headers):
@@ -665,8 +792,8 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
                 self._log.error(f"Invalid request: {err}")
                 self.send_error(HTTPStatus.BAD_REQUEST, "Invalid request")
                 return
-            except LookupError as err:
-                self._log.error(f"Cannot serve stream: {err}")
+            except LookupError:
+                self._log.error("Cannot serve unknown stream")
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
 
@@ -694,7 +821,7 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
                 and self._is_refresh_allowed
             ):
                 stream.renew_piece_source = partial(
-                    self._renew_piece_source, stream_id, stored
+                    self._renew_piece_source, query, stored
                 )
             is_segment = (
                 stream_params.protocol == "hls"
@@ -722,7 +849,15 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
 
         self._relay_failure(failure)
 
-    def _renew_piece_source(self, stream_id, stored, error):
+    def _renew_piece_source(self, query, stored, error):
+        # Streamlink reads pieces on its filler thread, which does not
+        # inherit the handler's thread-local playback registration.
+        with self.server.serving(query) as accepted:
+            if not accepted:
+                return None
+            return self._renew_piece(query["stream_id"], stored, error)
+
+    def _renew_piece(self, stream_id, stored, error):
         cause = getattr(error, "err", None)
         if (
             not isinstance(cause, HTTPError)
@@ -772,7 +907,7 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
     def _stream_params(self, stream_id: str, query: dict[str, str]) -> Stream:
         if not stream_id:
             if not query.get("url") or not query.get("protocol"):
-                raise ValueError(f"Incomplete request: {self.path}")
+                raise ValueError("Incomplete request")
 
             return Stream(url=query["url"], protocol=query["protocol"])
 
@@ -885,6 +1020,7 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
         try:
             self._relay_response(response, chunks)
         except OSError:
+            self.close_connection = True
             self._log.debug("Connection closed by client")
 
     def _relay_response(
@@ -909,9 +1045,10 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
 
         chunks = chunks or [response.content]
 
-        if response.headers.get("transfer-encoding") == "chunked":
+        if response.headers.get("transfer-encoding", "").lower() == "chunked":
             for chunk in chunks:
-                self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk))
+                if chunk:
+                    self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk))
             self.wfile.write(b"0\r\n\r\n")
         else:
             for chunk in chunks:
@@ -948,10 +1085,18 @@ def _filter_request_headers(headers: dict[str, str]):
 
 
 def _filter_response_headers(headers: dict[str, str]):
-    filtered_headers = {
-        "server",
-        "date",
-    }
+    filtered_headers = {"server", "date", "connection", "keep-alive"}
+    for name, value in headers.items():
+        # Requests decodes these bodies before the relay sees the bytes.
+        # The original length describes the compressed representation.
+        if name.lower() == "content-encoding" and value.lower() in {
+            "gzip",
+            "x-gzip",
+            "deflate",
+        }:
+            filtered_headers.update(("content-encoding", "content-length"))
+        if name.lower() == "transfer-encoding":
+            filtered_headers.add("content-length")
 
     return {k: v for k, v in headers.items() if k.lower() not in filtered_headers}
 

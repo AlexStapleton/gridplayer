@@ -293,7 +293,11 @@ class BrowserResolver(URLResolverBase):
                 )
             for name, resolver in resolvers:
                 try:
-                    if resolver.is_able_to_handle(url):
+                    # Streamlink already raises NoResolverPlugin on a miss.
+                    # Avoid a second session and a duplicate redirect probe.
+                    if resolver is StreamlinkResolver or resolver.is_able_to_handle(
+                        url
+                    ):
                         video = resolver(
                             url, headers=headers, progress=self.progress
                         ).resolve()

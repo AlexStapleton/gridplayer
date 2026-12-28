@@ -90,7 +90,8 @@ class TestTheHoverLabel:
 
     def test_a_name_too_long_for_the_pane_is_cut_short(self, overlay):
         overlay.resize(380, 150)
-        overlay.set_seek_marks(MARKS)
+        # The normal Credits label fits at this width on narrow system fonts.
+        overlay.set_seek_marks((SeekMark(40000, "Credits " + "roll " * 80),))
 
         label = _hover(overlay, 54.5 / 60)
 

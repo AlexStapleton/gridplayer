@@ -14,7 +14,12 @@ from functools import partial
 
 from PyQt6.QtWidgets import QLabel
 
+from gridplayer.params.static import ProxyMode
 from tests.real_app.driver import LocalHTTPServer, QuietHandler
+
+# Keep this localhost test independent of a system proxy or a custom
+# REQUESTS_CA_BUNDLE overriding the second half's explicit TLS setting.
+SETTINGS = {"network/proxy_mode": ProxyMode.NONE}
 
 
 def scenario(d):

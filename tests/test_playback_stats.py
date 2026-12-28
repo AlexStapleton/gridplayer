@@ -69,3 +69,38 @@ def test_repeated_overload_cools_down_before_upgrading_again():
         for _ in range(3):
             pressure.update(None, True, (360, 720), 720)
         assert pressure.limit == 360
+
+
+def test_startup_refusal_report_only_exports_track_and_numeric_heights():
+    import json
+
+    from gridplayer.dialogs.playback_stats import safe_report
+
+    fields = {
+        "refused_track": "video",
+        "refused_height": 1440,
+        "selected_height": 1080,
+        "fallback": "Lower quality after HTTP 403",
+    }
+    assert json.loads(safe_report(fields)) == {**fields, "attempts": []}
+    assert json.loads(safe_report(dict.fromkeys(fields, "private"))) == {"attempts": []}
+
+
+def test_youtube_report_limits_formats_to_codec_names_and_numeric_itags():
+    import json
+
+    from gridplayer.dialogs.playback_stats import safe_report
+
+    fields = {
+        "selected_codec": "avc1",
+        "refused_codec": "vp09",
+        "refused_format": "271",
+        "selected_format": "137",
+        "lookup_number": 4,
+        "renewal_result": "Refreshed formats",
+        "fallback": "Same resolution after HTTP 403",
+    }
+    assert json.loads(safe_report(fields)) == {**fields, "attempts": []}
+    assert json.loads(safe_report(dict.fromkeys(fields, "https://private/?token"))) == {
+        "attempts": []
+    }

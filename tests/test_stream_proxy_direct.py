@@ -6,6 +6,8 @@ over. It is still a file once the proxy is in the way, so the byte ranges
 a seek asks for have to survive the trip.
 """
 
+import gzip
+import logging
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -31,6 +33,16 @@ class VaultHandler(BaseHTTPRequestHandler):
             self.send_response(HTTPStatus.FORBIDDEN)
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return
+
+        if self.path == "/compressed":
+            self._send(HTTPStatus.OK, gzip.compress(BODY), {"Content-Encoding": "gzip"})
+            return
+        if self.path == "/chunked":
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Transfer-Encoding", "Chunked")
+            self.end_headers()
+            self.wfile.write(b"%X\r\n%s\r\n0\r\n\r\n" % (len(BODY), BODY))
             return
 
         wanted = _wanted_range(self.headers.get("Range"))
@@ -85,14 +97,12 @@ def proxy(serving):
     return serving(StreamProxyServer(("127.0.0.1", 0), ProxyRequestHandler))
 
 
-def _relayed(upstream, proxy):
+def _relayed(upstream, proxy, path="/vault/video.mp4"):
     """The URL VLC would be given for a file on the upstream host."""
 
     address, port = upstream.server_address
 
-    stream = DirectResolver(f"http://{address}:{port}/vault/video.mp4").streams[
-        "generic"
-    ]
+    stream = DirectResolver(f"http://{address}:{port}{path}").streams["generic"]
 
     assert stream.protocol == "http"
 
@@ -132,3 +142,22 @@ class TestTheRelay:
 
         assert sent["Cookie"] == LOGIN
         assert sent["Range"] == "bytes=0-9"
+
+
+@pytest.mark.parametrize("path", ["/compressed", "/chunked"])
+def test_proxy_preserves_media_after_http_decoding(local_login, upstream, proxy, path):
+    response = requests.get(_relayed(upstream, proxy, path), timeout=3)
+    assert response.content == BODY
+
+
+def test_proxy_access_log_omits_credentials(local_login, upstream, proxy, caplog):
+    caplog.set_level(logging.DEBUG, logger="ProxyRequestHandler")
+    url = _relayed(upstream, proxy, "/vault/video.mp4?sig=private-token")
+    response = requests.get(
+        url, headers={"Authorization": "Bearer private-header"}, timeout=3
+    )
+    assert response.content == BODY
+    messages = [r.message for r in caplog.records if r.name == "ProxyRequestHandler"]
+    assert messages
+    assert "private-token" not in str(messages)
+    assert "private-header" not in str(messages)

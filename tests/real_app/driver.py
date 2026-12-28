@@ -56,11 +56,13 @@ class Driver:
     def pump(self, seconds: float = 0.05) -> None:
         """Let the app run for a while: its timers, VLC's callbacks, paints."""
 
-        from PyQt6.QtCore import QEventLoop
+        from PyQt6.QtCore import QEvent, QEventLoop
 
         deadline = time.monotonic() + seconds
         while True:
             self.app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
+            # processEvents alone skips deleteLater() in this manual event loop.
+            self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             left = deadline - time.monotonic()
             if left <= 0:
                 return

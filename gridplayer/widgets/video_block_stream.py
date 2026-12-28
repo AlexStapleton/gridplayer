@@ -9,6 +9,7 @@ a dub served as a ladder of its own is here, as it takes a reload.
 
 import dataclasses
 import time
+from itertools import count
 from urllib.parse import urlsplit
 
 from PyQt6.QtCore import QTimer
@@ -29,6 +30,7 @@ from gridplayer.models.resolver_patterns import (
 from gridplayer.models.stream import (
     STANDING_QUALITIES,
     STREAM_QUALITY_AUTO,
+    STREAM_QUALITY_BEST,
     HashableDict,
     StreamOrigin,
     Streams,
@@ -52,6 +54,7 @@ MAX_QUALITY_ADAPT_DELAY_S = 3600
 
 # what a live manifest's picture is picked for in a pane not shown yet
 HIDDEN_PANE_HEIGHT_PX = 720
+_LOOKUPS = count(1)
 
 
 class StreamControl(VideoBlockPart):
@@ -62,7 +65,16 @@ class StreamControl(VideoBlockPart):
         # and from when
         self._proxied_urls: tuple[str, ...] = ()
         self._loaded_at = 0.0
+        self._last_sample = None
         self.fallback = ""
+        self.lookup_number = 0
+        self._alternate_quality = None
+        self._startup_limit = 0
+        self.refused_track = ""
+        self.refused_height = None
+        self.renewal_result = ""
+        self.refused_codec = None
+        self.refused_format = None
         self.pending_resolver = None
         self.forced = None
         self.attempts = []
@@ -94,6 +106,7 @@ class StreamControl(VideoBlockPart):
         self.is_adaptive = False
 
         self._pressure = QualityPressure()
+        self._pressure_heights: set[int] = set()
         self._pressure_timer = QTimer(block)
         self._pressure_timer.timeout.connect(self._sample_pressure)
         self._adapt_timer = QTimer(block)
@@ -124,16 +137,35 @@ class StreamControl(VideoBlockPart):
             block.status.last_error = proxy_error(failure)
             block.network_error()
 
+    def release_streams(self):
+        if not self._proxied_urls:
+            return
+        self._last_sample = self.segment_sample()
+        for url in self._proxied_urls:
+            self._block._ctx.commands.release_stream(url)
+        self._proxied_urls = ()
+        self._sound_url = None
+
     def segment_sample(self):
         if self.transport in {"hls", "hls_proxy"} and self._proxied_urls:
             return self._block._ctx.commands.stream_sample(self._proxied_urls[0])
-        return None
+        return self._last_sample
 
     def note_fallback(self, reason):
         if not self.fallback:
             self.fallback = reason
 
     def begin_resolution(self, page):
+        self.release_streams()
+        self._last_sample = None
+        self.lookup_number = next(_LOOKUPS)
+        self._alternate_quality = None
+        self._startup_limit = 0
+        self.refused_track = ""
+        self.refused_height = None
+        self.renewal_result = ""
+        self.refused_codec = None
+        self.refused_format = None
         self.first_frame_ms = None
         self.auto_feed = ""
         self._alternates = ()
@@ -146,7 +178,6 @@ class StreamControl(VideoBlockPart):
             self.attempts = []
         self._pending_auto = None
         self.transport = ""
-        self._proxied_urls = ()
         self.forced = None
         if self.pending_resolver and self.pending_resolver[0] == page:
             self.forced = self.pending_resolver[1]
@@ -169,6 +200,116 @@ class StreamControl(VideoBlockPart):
         self.browser_details = video.browser_details
         if not self.auto_feed:
             self._alternates = video.browser_alternates
+
+    def _same_height_encoding(self, ladder, current):
+        candidates = []
+        for name, stream in ladder.video_streams.items():
+            if (
+                ladder.height_of(name) != self.refused_height
+                or stream.protocol not in {"http", "http_hls"}
+                or stream.url == current.url
+                or stream.language != current.language
+                or not stream.video_codec
+                or stream.video_codec == current.video_codec
+                or name == self._quality_playing
+            ):
+                continue
+            if current.format_id and current.format_id == stream.format_id:
+                continue
+            if current.audio_tracks:
+                if not stream.audio_tracks:
+                    continue
+                language = (
+                    self._with_audio_language(current).audio_tracks.best[1].language
+                )
+                if (
+                    self._with_audio_language(stream).audio_tracks.best[1].language
+                    != language
+                ):
+                    continue
+            candidates.append(name)
+        if performance.hardware() == "UHD 620":
+            candidates.sort(
+                key=lambda name: ladder[name].video_codec in {"av01", "av1"}
+            )
+        return next(iter(candidates), None)
+
+    def try_startup_alternative(self) -> bool:
+        """A renewed YouTube file still refused before the first picture.
+
+        Start a new player for a different file. Never splice the lower
+        representation into a range request or change a named quality.
+        """
+        block = self._block
+        if (
+            not block.youtube_id
+            or block.is_live
+            or block.is_closing
+            or block.is_stopped
+            or self.transport not in {"http", "http_hls"}
+            or self._startup_limit
+        ):
+            return False
+        failure = self.proxy_failure()
+        if failure is None or failure.status != 403:
+            return False
+
+        # MPV can already have displayed video when it reports missing sound.
+        sound = self.sound_failure()
+        if self.first_frame_ms is not None and sound is None:
+            return False
+        ladder = self.ladder
+        if self._quality_playing not in ladder.video_streams:
+            return False
+        if sound is not None and sound.status != 403:
+            return False
+        self.refused_track = "audio" if sound is not None else "video"
+        self.refused_height = ladder.height_of(self._quality_playing)
+        current = ladder[self._quality_playing]
+        if sound is None:
+            self.refused_codec = current.video_codec
+            self.refused_format = current.format_id
+        wanted = block.video_params.stream_quality
+        block._log.warning(
+            "YouTube HTTP 403 lookup=%d track=%s height=%s",
+            self.lookup_number,
+            self.refused_track,
+            self.refused_height,
+        )
+        if (
+            sound is not None
+            or not self.refused_height
+            or wanted not in {STREAM_QUALITY_AUTO, STREAM_QUALITY_BEST}
+        ):
+            return False
+        renewed = block._ctx.commands.renewed_streams(self._proxied_urls[0])
+        if isinstance(renewed, Streams) and renewed:
+            self.renewal_result = "Refreshed formats"
+            ladder = renewed.for_language(self.audio_language)
+        else:
+            self.renewal_result = "Original formats"
+        alternate = None
+        if not self._alternate_quality:
+            alternate = self._same_height_encoding(ladder, current)
+        if alternate:
+            self._alternate_quality = alternate
+            self.note_fallback("Same resolution after HTTP 403")
+        else:
+            lower = max(
+                (h for h in ladder.heights if h < self.refused_height), default=0
+            )
+            if not lower:
+                return False
+            self._startup_limit = lower
+            self._alternate_quality = None
+            self.note_fallback("Lower quality after HTTP 403")
+        if isinstance(renewed, Streams) and renewed:
+            block.streams = renewed
+        self.stop_adapting()
+        block.reset(is_link_kept=True)
+        block.status.last_error = None
+        self.load_quality(wanted)
+        return True
 
     def try_next_feed(self):
         """Move forward only through the original, bounded Auto choices."""
@@ -248,13 +389,17 @@ class StreamControl(VideoBlockPart):
     def watch_pressure(self):
         self._pressure_timer.stop()
         block = self._block
+        # Rebuild only on a new load, including changes of feed or language.
+        # Polling should not filter the entire stream list every two seconds.
+        self._pressure_heights = set()
         if (
-            not Settings().get("streaming/auto_pressure")
-            or not block.video_params
-            or block.video_params.stream_quality != STREAM_QUALITY_AUTO
-            or not block.streams
-            or len(self.ladder.heights) < 2
+            Settings().get("streaming/auto_pressure")
+            and block.video_params
+            and block.video_params.stream_quality == STREAM_QUALITY_AUTO
+            and block.streams
         ):
+            self._pressure_heights = self.ladder.heights
+        if len(self._pressure_heights) < 2:
             self._pressure = QualityPressure()
             return
         self._pressure.reset_samples()
@@ -279,8 +424,8 @@ class StreamControl(VideoBlockPart):
         if self._pressure.update(
             stats.dropped,
             block.buffering.is_waiting,
-            self.ladder.heights,
-            self.ladder.height_of(self._quality_playing),
+            self._pressure_heights,
+            Streams.height_of(self._quality_playing),
         ):
             block._log.info("Auto quality backoff height=%d", self._pressure.limit)
             self._adapt()
@@ -556,6 +701,8 @@ class StreamControl(VideoBlockPart):
         if quality == self._block.video_params.stream_quality:
             return
 
+        self._startup_limit = 0
+        self._alternate_quality = None
         # picking a rung by hand calls off whatever the pane was about to do
         self._adapt_timer.stop()
 
@@ -583,6 +730,17 @@ class StreamControl(VideoBlockPart):
             )
         else:
             quality, stream = ladder.by_quality(wanted_quality)
+            if wanted_quality == STREAM_QUALITY_BEST and self._startup_limit:
+                quality, stream = ladder.fit_to_height(
+                    self._startup_limit, self._startup_limit
+                )
+
+        if self._alternate_quality in ladder and wanted_quality in {
+            STREAM_QUALITY_BEST,
+            STREAM_QUALITY_AUTO,
+        }:
+            quality = self._alternate_quality
+            stream = ladder[quality]
 
         # a standing instruction outlives the rung it picked, where a rung
         # chosen by name is kept as the name it was chosen by
@@ -622,6 +780,7 @@ class StreamControl(VideoBlockPart):
             stream = self._with_audio_language(stream)
             url, stream_audio = self._add_to_proxy(self._with_origin(stream, quality))
 
+        self._last_sample = None
         self.transport = stream.protocol
         if self.transport in {"hls", "hls_proxy"}:
             self._segment_timer.start(500)
@@ -666,9 +825,12 @@ class StreamControl(VideoBlockPart):
     @property
     def auto_height_limit(self) -> int:
         fixed = max(0, Settings().get("streaming/auto_max_height"))
-        return performance.height_limit(
+        limit = performance.height_limit(
             self.performance_profile, fixed, self._pressure.limit
         )
+        if self._startup_limit:
+            return min(limit or self._startup_limit, self._startup_limit)
+        return limit
 
     def _live_height_cap(self, is_auto: bool, limit: int = 0) -> int:
         """How tall a picture to pick of a live manifest, which offers one rung
@@ -713,7 +875,11 @@ class StreamControl(VideoBlockPart):
             return url, None
 
         name, audio = sound
-        audio_url = add_stream(audio)
+        try:
+            audio_url = add_stream(audio)
+        except Exception:
+            self._block._ctx.commands.release_stream(url)
+            raise
 
         self._proxied_urls = (url, audio_url)
         self._sound_url = audio_url
@@ -780,6 +946,10 @@ class StreamControl(VideoBlockPart):
 
         if quality == self._quality_playing:
             return
+        if self._alternate_quality:
+            if self.ladder.height_of(quality) == self.refused_height:
+                return
+            self._alternate_quality = None
 
         self._block._log.debug(
             f"Pane now fits {quality}, switching from {self._quality_playing}"
@@ -820,6 +990,7 @@ class StreamControl(VideoBlockPart):
         origin = StreamOrigin(
             url=str(self._block.video_params.uri),
             quality=quality,
+            generation=self.lookup_number if self._block.youtube_id else 0,
             resolver=self.forced,
             browser_feed=self.selected_feed
             or (self.browser_feed if len(self.browser_feeds) > 1 else ""),

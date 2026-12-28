@@ -194,7 +194,7 @@ def _renewable(host, serving):
     proxy = serving(
         StreamProxyServer(("127.0.0.1", 0), ProxyRequestHandler, resolve_source=resolve)
     )
-    return proxy, proxy.add_stream(old), calls
+    return proxy, proxy.register_stream(old), calls
 
 
 @pytest.mark.parametrize("refuses_after", [1, 3, 9])
@@ -234,3 +234,13 @@ def test_no_loop_or_splice_after_failed_renewal(host, serving, refused):
     assert len(host.asked) == 4
     if refused:
         assert proxy.failure_of(url).status == 403
+
+
+def test_renewed_piece_session_belongs_to_original_tile(host, serving):
+    host.refuses_after = 1
+    proxy, url, _ = _renewable(host, serving)
+    assert _get(url, "bytes=123-").content == BODY[123:]
+    (playback,) = proxy._playbacks.values()
+    assert len(playback.sessions) == 2
+    assert playback.sessions == proxy._sessions.keys()
+    proxy.release_stream(url)

@@ -1,8 +1,10 @@
 """Discovery is opt-in and independent of a local Playwright installation."""
 
 import asyncio
+import gc
 import sys
 import threading
+import weakref
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -12,7 +14,7 @@ from gridplayer.models.stream import Streams
 from gridplayer.params.static import BrowserMedia, URLResolver
 from gridplayer.utils.list_progress import ReadingStopped, Throttled
 from gridplayer.utils.url_resolve import resolver_browser as browser
-from gridplayer.utils.url_resolve import url_resolve
+from gridplayer.utils.url_resolve import resolver_streamlink, url_resolve
 from gridplayer.utils.url_resolve.static import NoResolverPlugin, ResolvedVideo
 
 PAGE = "https://example.org/watch"
@@ -136,7 +138,7 @@ def test_direct_media_retains_request_headers_in_proxy(mocker):
 
 def test_delegate_without_recursing(mocker):
     mocker.patch.object(browser, "_discover", return_value=[(MEDIA, ("hls", {}))])
-    mocker.patch.object(
+    probe = mocker.patch.object(
         browser.StreamlinkResolver, "is_able_to_handle", return_value=True
     )
     mocker.patch.object(
@@ -150,6 +152,7 @@ def test_delegate_without_recursing(mocker):
     assert result.streams is video.streams
     assert result.duration_ms == 123
     yt.assert_called_once_with(MEDIA, headers={}, progress=None)
+    probe.assert_not_called()
 
 
 def test_stop_before_launch(mocker):
@@ -357,3 +360,30 @@ def test_auto_retains_only_untried_candidates_within_three_attempts(mocker):
     result = browser.BrowserResolver(PAGE).resolve()
     assert len(result.browser_feeds) == 5
     assert result.browser_alternates == (browser._feed_id(candidates[2][0], "dash"),)
+
+
+def test_hls_match_releases_short_lived_streamlink_sessions(monkeypatch):
+    sessions = []
+    factory = resolver_streamlink.Streamlink
+
+    def track_session():
+        session = factory()
+        sessions.append(weakref.ref(session))
+        return session
+
+    monkeypatch.setattr(resolver_streamlink, "Streamlink", track_session)
+    monkeypatch.setattr(resolver_streamlink, "configure_session", lambda _: None)
+    resolver = browser.StreamlinkResolver
+    assert resolver.is_able_to_handle(MEDIA)
+    assert resolver(MEDIA)._plugin.module == "hls"
+    gc.collect()
+    assert len(sessions) == 2
+    assert all(ref() is None for ref in sessions)
+
+
+def test_unmatched_streamlink_url_preserves_redirect_resolution(mocker):
+    session = mocker.Mock()
+    session.plugins.match_url.return_value = None
+    session.resolve_url.return_value = ("hls", object, MEDIA)
+    assert resolver_streamlink._lookup(session, PAGE) == ("hls", object, MEDIA)
+    session.resolve_url.assert_called_once_with(PAGE)

@@ -30,10 +30,7 @@ SCENARIOS = sorted(
 
 # bugs a scenario shows, until they are fixed: a fix makes the run pass,
 # which fails the test, so that it is taken off this list
-KNOWN_BUGS = {
-    "external_audio_jump": "VLC moves the video back on a track change while "
-    "an audio file plays beside it",
-}
+KNOWN_BUGS: dict[str, str] = {}
 
 # scenarios a slow runner fails now and then, tried up to FLAKY_TRIES times
 # when one of its checks or waits fails, whatever the driver. Not when the app

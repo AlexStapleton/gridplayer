@@ -76,6 +76,9 @@ class ScreenshotControl(VideoBlockPart):
         job.start()
 
     def _saved(self, _path):
+        # A background save can finish after Qt has deleted the overlay.
+        if self._block.is_closing:
+            return
         self._block.show_overlay()
         self._block.info_change.emit(translate("Screenshot", "Screenshot saved"))
 
@@ -85,6 +88,8 @@ class ScreenshotControl(VideoBlockPart):
         )
 
     def _report_failure(self, message, detail=""):
+        if self._block.is_closing:
+            return
         if self._is_quiet:
             self._block.show_overlay()
             self._block.info_change.emit(translate("Screenshot", "Screenshot failed"))

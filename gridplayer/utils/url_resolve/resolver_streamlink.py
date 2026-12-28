@@ -17,6 +17,17 @@ from gridplayer.utils.url_resolve.stream_detect import (
 )
 
 
+def _lookup(session: Streamlink, url: str):
+    # Streamlink 8 caches resolve_url on the class, retaining each successful
+    # session and its headers. Match normal web URLs directly. Let Streamlink
+    # handle redirects and schemes that need normalization as before.
+    if url.startswith(("https://", "http://")):
+        match = session.plugins.match_url(url)
+        if match:
+            return *match, url
+    return session.resolve_url(url)
+
+
 class StreamlinkResolver(ResolverBase):
     @property
     def title(self):
@@ -52,10 +63,13 @@ class StreamlinkResolver(ResolverBase):
 
     @staticmethod
     def is_able_to_handle(url: str):
+        session = Streamlink()
         try:
-            return bool(Streamlink().resolve_url(url))
+            return bool(_lookup(session, url))
         except NoPluginError:
             return False
+        finally:
+            session.http.close()
 
     @cached_property
     def _session(self) -> Streamlink:
@@ -72,7 +86,7 @@ class StreamlinkResolver(ResolverBase):
     @cached_property
     def _plugin(self) -> Plugin:
         try:
-            _, plugin_class, resolved_url = self._session.resolve_url(self.url)
+            _, plugin_class, resolved_url = _lookup(self._session, self.url)
         except NoPluginError as e:
             raise NoResolverPlugin from e
 
