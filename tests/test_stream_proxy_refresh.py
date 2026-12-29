@@ -693,3 +693,43 @@ def test_idle_server_expires_formats_without_another_lookup(proxy, mocker):
     clock.monotonic.return_value += 60
     server.service_actions()
     assert not server._renewals
+
+
+def test_youtube_response_cookie_is_local_to_one_lookup(proxy, serving):
+    """A response cookie from one video must not be sent for its neighbor."""
+
+    class CookieHost(BaseHTTPRequestHandler):
+        def do_GET(self):
+            stale = "source=first" in self.headers.get("Cookie", "")
+            self.send_response(403 if self.path == "/second" and stale else 200)
+            if self.path == "/first":
+                self.send_header("Set-Cookie", "source=first; Path=/")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+    host = serving(ThreadingHTTPServer(("127.0.0.1", 0), CookieHost))
+    server = proxy()
+
+    def register(path, generation):
+        return server.register_stream(
+            Stream(
+                _upstream_url(host, path),
+                "http",
+                session=SESSION,
+                origin=StreamOrigin(
+                    url=PAGE_URL, quality="1440p", generation=generation
+                ),
+            )
+        )
+
+    first = register("/first", 1)
+    second = register("/second", 2)
+    other_track = register("/audio", 1)
+    try:
+        assert requests.get(first, timeout=3).status_code == 200
+        assert requests.get(second, timeout=3).status_code == 200
+        assert _query(first)["session_id"] == _query(other_track)["session_id"]
+    finally:
+        for url in (first, second, other_track):
+            server.release_stream(url)

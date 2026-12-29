@@ -29,7 +29,7 @@ RELAYED_PROTOCOLS = MappingProxyType(
 
 
 class StreamSession:
-    def __init__(self, stream_session: StreamSessionOpts, server):
+    def __init__(self, stream_session: StreamSessionOpts, server, *, setup=None):
         self._log = logging.getLogger(self.__class__.__name__)
 
         self._stream_session = stream_session
@@ -41,7 +41,9 @@ class StreamSession:
 
         # requests come on threads of their own, many at once
         self._settings_lock = Lock()
-        self._settings_stamp = session_stamp()
+        # Checkups use a fixed snapshot of the unsaved settings dialog.
+        self._setup = setup
+        self._settings_stamp = session_stamp() if setup is None else None
 
         self._apply_settings()
 
@@ -78,6 +80,8 @@ class StreamSession:
         proxy switched on, would otherwise not be noticed until a restart.
         """
 
+        if self._setup is not None:
+            return
         stamp = session_stamp()
 
         # one waits for the other to be done: gone ahead, it would be sent
@@ -101,7 +105,7 @@ class StreamSession:
         as somebody else.
         """
 
-        configure_session(self._session)
+        (self._setup or configure_session)(self._session)
 
         self._session.http.headers.update(self._stream_session.session_headers)
         put_cookies(self._session, self._stream_session.cookies)

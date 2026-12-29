@@ -1,5 +1,13 @@
 # Roadmap
 
+## 0.11.5 YouTube diagnostics
+
+- [x] [Separate video and audio checks](plans/YOUTUBE_1440P.md#windows-0114-single-video-investigation) after an audio-only sample passed while playback failed.
+- [x] [Compare the successful two-tile session and three-video restart](plans/YOUTUBE_1440P.md#three-video-restart-on-windows-0114). The first refusal preceded the second tile.
+- [x] [Compare direct and proxied samples](plans/YOUTUBE_1440P.md#matched-requests-and-session-isolation) for a supplied video or the Blender control. Verify identical requests locally.
+- [x] Reproduce response cookie sharing between YouTube lookups and isolate their sessions. Keep a lookup’s audio and video together.
+- [ ] Compare a failing video request directly and through the playback proxy on Windows.
+
 ## 0.11.4 dual YouTube playback
 
 - [x] [Handle separate audio refusals and rotate video codecs](plans/YOUTUBE_1440P.md#windows-0113-dual-playback) on the affected tile. Verify both cases with two 1440p MPV players and seeks.

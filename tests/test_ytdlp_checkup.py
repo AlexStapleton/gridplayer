@@ -65,6 +65,9 @@ class MediaHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.seen.append(dict(self.headers))
 
+        self.server.paths.append(self.path)
+        if self.server.reject_second and len(self.server.paths) == 2:
+            self.server.status = HTTPStatus.FORBIDDEN
         if self.server.status != HTTPStatus.PARTIAL_CONTENT:
             self.send_response(self.server.status)
             self.send_header("Content-Length", "0")
@@ -122,6 +125,8 @@ def home_page(serving):
 def media_host(serving):
     server = ThreadingHTTPServer(("127.0.0.1", 0), MediaHandler)
     server.seen = []
+    server.paths = []
+    server.reject_second = False
     server.status = HTTPStatus.PARTIAL_CONTENT
 
     return serving(server)
@@ -445,7 +450,9 @@ class TestFetch:
         assert YouTubeCheckup().check_fetch().status is CheckStatus.SKIPPED
 
     def test_media_that_is_served_passes(self, monkeypatch, media_host):
-        checkup = _after_resolving(monkeypatch, _resolved(_url_of(media_host)))
+        checkup = _after_resolving(
+            monkeypatch, _resolved(_url_of(media_host), height=1440, vcodec="av01")
+        )
 
         check_result = checkup.check_fetch()
 
@@ -453,25 +460,27 @@ class TestFetch:
         assert "64 KiB" in check_result.summary
 
     def test_the_range_asked_for_is_only_a_sample(self, monkeypatch, media_host):
-        checkup = _after_resolving(monkeypatch, _resolved(_url_of(media_host)))
+        checkup = _after_resolving(
+            monkeypatch, _resolved(_url_of(media_host), height=1440, vcodec="av01")
+        )
 
         checkup.check_fetch()
 
         asked = ytdlp_checkup.SAMPLE_BYTES - 1
         assert media_host.seen[0]["Range"] == f"bytes=0-{asked}"
 
-    def test_a_refused_address_is_pinned_on_the_signature(
-        self, monkeypatch, media_host
-    ):
+    def test_a_refused_address_reports_the_http_status(self, monkeypatch, media_host):
         """Resolved but unplayable is the failure this step exists for."""
 
         media_host.status = HTTPStatus.FORBIDDEN
-        checkup = _after_resolving(monkeypatch, _resolved(_url_of(media_host)))
+        checkup = _after_resolving(
+            monkeypatch, _resolved(_url_of(media_host), height=1440, vcodec="av01")
+        )
 
         check_result = checkup.check_fetch()
 
         assert check_result.status is CheckStatus.FAILED
-        assert "JavaScript runtime" in check_result.hint
+        assert "403" in check_result.summary
 
     def test_a_ladder_with_no_plain_file_in_it_has_nothing_to_sample(self, monkeypatch):
         info = {
@@ -480,24 +489,92 @@ class TestFetch:
         }
         checkup = _after_resolving(monkeypatch, info)
 
-        assert checkup.check_fetch().status is CheckStatus.FAILED
+        assert checkup.check_fetch().status is CheckStatus.WARNING
 
-    def test_the_cheapest_format_is_the_one_sampled(self, monkeypatch, media_host):
+    def test_audio_success_cannot_mask_refused_video(self, monkeypatch, media_host):
+        url = _url_of(media_host)
+        audio = {
+            "url": url,
+            "protocol": "http",
+            "vcodec": "none",
+            "acodec": "mp4a",
+            "format_id": "139-drc",
+            "tbr": 50,
+        }
+        video = {
+            "url": url,
+            "protocol": "http",
+            "vcodec": "av01",
+            "acodec": "none",
+            "height": 1440,
+            "format_id": "400",
+        }
         info = {
-            "title": "A Video",
-            "formats": [
-                {"url": "http://host/big", "protocol": "http", "tbr": 4000},
-                {
-                    "url": _url_of(media_host),
-                    "protocol": "http",
-                    "tbr": 50,
-                    "format_id": "audio",
-                },
-            ],
+            "title": "Test",
+            "formats": [audio, dict(video, height=1080, format_id="399"), video],
         }
         checkup = _after_resolving(monkeypatch, info)
+        high, low, small, sound = checkup.checks[-4:]
+        assert small.run().status is CheckStatus.WARNING
+        media_host.status = HTTPStatus.FORBIDDEN
+        for check, itag in [(high, "400"), (low, "399")]:
+            result = check.run()
+            assert result.status is CheckStatus.FAILED
+            assert "403" in result.summary
+            assert itag in result.summary
+        media_host.status = HTTPStatus.PARTIAL_CONTENT
+        result = sound.run()
+        assert result.status is CheckStatus.PASSED
+        assert "139-drc" in result.summary
+        assert len(media_host.seen) == 6
 
-        assert "audio" in checkup.check_fetch().summary
+    def test_direct_and_proxy_send_identical_requests(self, monkeypatch, media_host):
+        info = _resolved(
+            _url_of(media_host) + "video?sig=private%2F123&x=a%2Bb",
+            height=720,
+            vcodec="av01",
+            cookies="extra=private; Domain=127.0.0.1; Path=/",
+            http_headers={
+                "User-Agent": "test-agent",
+                "Referer": "https://example.org/",
+                "X-Video": "private",
+            },
+        )
+        _resolving(monkeypatch, info=info)
+        checkup = YouTubeCheckup(jar=_local_jar())
+        checkup.check_resolve()
+        result = checkup.check_fetch(720)
+        assert result.status is CheckStatus.PASSED
+        assert media_host.paths == ["/video?sig=private%2F123&x=a%2Bb"] * 2
+        direct, proxy = media_host.seen
+        assert direct == proxy
+        assert direct["User-Agent"] == "test-agent"
+        assert direct["Range"] == "bytes=0-65535"
+        assert "SID=abc" in direct["Cookie"]
+        assert "extra=private" in direct["Cookie"]
+        assert "private" not in result.summary
+        assert "abc" not in result.summary
+
+    def test_report_distinguishes_proxy_refusal(self, monkeypatch, media_host):
+        media_host.reject_second = True
+        info = _resolved(
+            _url_of(media_host), height=1440, vcodec="av01", format_id="400"
+        )
+        info["formats"].append(
+            dict(info["formats"][0], format_id="999", impersonate=True)
+        )
+        result = _after_resolving(monkeypatch, info).check_fetch()
+        assert result.status is CheckStatus.FAILED
+        assert "Format 400" in result.summary
+        assert "Direct HTTP 206" in result.summary
+        assert "Proxy HTTP 403" in result.summary
+        assert len(media_host.paths) == 2
+
+    def test_missing_video_never_falls_back_to_audio(self, monkeypatch, media_host):
+        info = _resolved(_url_of(media_host), vcodec="none", acodec="mp4a")
+        checkup = _after_resolving(monkeypatch, info)
+        assert checkup.check_fetch().status is CheckStatus.WARNING
+        assert not media_host.seen
 
 
 def _version_days_ago(days: int) -> str:
@@ -807,3 +884,25 @@ def _configured(monkeypatch, folder, found):
         "ytdl_js_runtimes",
         lambda *_: {"deno": {"path": found} if found else {}},
     )
+
+
+def test_stop_probing_when_rate_limited(monkeypatch, media_host):
+    media_host.status = HTTPStatus.TOO_MANY_REQUESTS
+    info = _resolved(_url_of(media_host), height=1440, vcodec="av01")
+    checkup = _after_resolving(monkeypatch, info)
+    result = checkup.check_fetch()
+    assert result.status is CheckStatus.FAILED
+    assert "429" in result.summary
+    assert checkup.check_fetch().status is CheckStatus.SKIPPED
+    assert len(media_host.seen) == 1
+
+
+def test_checkup_redacts_signed_media_url(monkeypatch, caplog):
+    _resolving(
+        monkeypatch,
+        info=_resolved("http://host/media"),
+        warnings=["Refused https://example.org/video?sig=private"],
+    )
+    result = YouTubeCheckup().check_resolve()
+    assert "private" not in result.hint
+    assert "private" not in caplog.text

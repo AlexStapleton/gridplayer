@@ -8,6 +8,7 @@ from PyQt6.QtGui import QDesktopServices, QIcon
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -322,7 +323,15 @@ class SettingsDialog(PagedDialog):
             )
         )
         self.streamingTestButton.clicked.connect(self.run_youtube_checkup)
-        return _on_the_right(self.streamingTestButton)
+        self.youtubeTestLink = QLineEdit()
+        self.youtubeTestLink.setClearButtonEnabled(True)
+        self.youtubeTestLink.setPlaceholderText(
+            translate("SettingsDialog", "YouTube URL (blank for Big Buck Bunny)")
+        )
+        row = _on_the_right(self.youtubeTestLink, self.streamingTestButton)
+        row.layout().setStretch(0, 0)
+        row.layout().setStretch(1, 1)
+        return row
 
     def _slot_ytdlp_in_use(self):
         """Which yt-dlp is in use, with Update Now. Where GridPlayer doesn't
@@ -583,9 +592,33 @@ class SettingsDialog(PagedDialog):
 
         # yt-dlp and streamlink are slow to import, and the settings dialog
         # is imported at startup
+        from gridplayer.utils.item_info import youtube_id
         from gridplayer.utils.ytdlp_checkup import YouTubeCheckup
 
+        link = self.youtubeTestLink.text().strip()
+        video_id = None
+        if link:
+            try:
+                video_id = (
+                    youtube_id(link)
+                    if link.lower().startswith(("https://", "http://"))
+                    else None
+                )
+            except ValueError:
+                video_id = None
+            if not video_id:
+                QCustomMessageBox.warning(
+                    self,
+                    "yt-dlp",
+                    translate(
+                        "SettingsDialog",
+                        "Enter a YouTube video link or leave the field empty.",
+                    ),
+                )
+                return
+
         checkup = YouTubeCheckup(
+            video_id=video_id,
             jar=self.cookiesList.jar,
             are_cookies_enabled=self.value("cookies/enabled"),
             js_runtime_path=self.value("streaming/js_runtime_path"),

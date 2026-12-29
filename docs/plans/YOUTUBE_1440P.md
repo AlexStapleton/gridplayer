@@ -91,6 +91,41 @@ Reviewed [Morphe 99002f1](https://github.com/MorpheApp/morphe-patches/tree/99002
 
 Morphe's `HideAdsPatch` hooks the Android player and its interface. GridPlayer has neither component. Its yt-dlp and Playwright resolvers now exclude media from known Google ad hosts and Googlevideo candidates explicitly identified as `yt_ads`. This filter affects candidate selection only. It cannot remove promotions embedded in the program or distinguish unmarked ads. Like Morphe's separate `SponsorBlockPatch`, the existing SponsorBlock integration can skip community-marked segments according to user settings.
 
+## Windows 0.11.4 single-video investigation
+
+All eight playback attempts in the reported session ended in a video HTTP 403 before first picture. The subsequent signed-out checkup found Node and resolved 61 formats for the Blender sample. The one successful HTTP 206 was 64 KiB of audio-only format 139-drc. The old checkup selected the lowest bitrate file regardless of track type. It did not test any video format.
+
+- [x] Sample 1440p, 1080p and separate audio independently in the checkup. Warn when a video sample is unavailable. Verify the case where only audio succeeds.
+- [ ] Compare the same resolved video format on the affected machine with the same headers and byte range, directly and through the playback proxy. A different test video or a fresh resolution cannot isolate the proxy. Avoid logging signed URLs, headers or cookie values.
+
+### Three-video restart on Windows 0.11.4
+
+The earlier session's second lookup failed on formats 400, 399 and 299. The user's tile report for lookup 3 shows 1440p format 400 playing alongside 2160p format 401. The log does not show what changed between those lookups. Lookup numbers restart with the process.
+
+After restart the first tile failed at 08:59:03, before extraction for the second began at 08:59:09. The Blender sample was added third and opened at 3840 × 2160, 60 fps with D3D11VA while both other tiles retried. Each failing tile exhausted two rounds of one initial attempt and three retries. All 16 failures were video HTTP 403 before first picture. Across those attempts, the proxy recorded 72 upstream refusals including 16 renewed requests and returned 56 refusals to MPV.
+
+This identifies an intermittent failure opening media after extraction. Neither simultaneous startup nor application restart is necessary to trigger the failure. The successful control cannot establish why another request was refused.
+
+- [ ] Compare a failing link and the Blender control using the same direct and proxy checks on each. Do not rely on the fixed Blender sample alone. Record the track, format, range, status, byte count and timing without recording credentials or signed URLs.
+- [ ] Compare first failure with the next successful lookup for the same format. Measure duplicate requests before considering changes to retry timing or limiting parallel startup.
+
+### Matched requests and session isolation
+
+In 0.11.5, open **Settings → Streaming → yt-dlp**, paste the affected YouTube URL next to **Test a YouTube link** and run the test. Use **Copy report**, then clear the field and run again for Big Buck Bunny. The field is temporary and only the video ID is used. Keep network and cookie settings unchanged between runs.
+
+The checkup resolves the chosen video once. For 1440p, 1080p, 720p and separate audio it samples the first 64 KiB directly and then through a temporary loopback playback proxy. Both requests use the same format URL, range, settings, format headers and initial cookies. Each uses a fresh session. The probe does not renew failed links or launch a player. An HTTP 429 stops further media requests. Times include local setup and are not throughput measurements.
+
+| Result | What it establishes |
+| --- | --- |
+| Both return 206 and identical samples | The short range works. MPV can request larger pieces or seek to a later offset. Those requests remain untested. |
+| Both return 403 | The refusal also happens without GridPlayer's relay. The exact upstream cause remains unknown. |
+| Only one succeeds | Investigate session state, timing and request order. Direct runs first, so one differing pair cannot establish causality. |
+| Audio works while video fails | Investigate the selected video format separately. |
+
+A local origin confirmed identical headers, cookies, signed query and range on both paths. A separate test reproduced a shared-session failure. A response cookie set by one tile reached the next when both used the same service and request settings. The fixture rejected the extra cookie with 403. Pooling by YouTube lookup now keeps that state separate while allowing the same lookup's audio and video to share a session. Both two-tile MPV recovery scenarios passed. No evidence shows the real site set such a cookie. This mechanism cannot account for the first failure after restart.
+
+The 72 recorded refusals break down into 32 format opens on tile 1, 24 on tile 2 and 16 retries with renewed sources. The log cannot prove which signed URLs were identical. A new lookup previously recovered format 400. Keep playback retry limits unchanged pending matched Windows results. No preflight requests were added to normal playback.
+
 ## Test matrix
 
 | Test | Required evidence |

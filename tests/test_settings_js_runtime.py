@@ -219,3 +219,28 @@ class TestTheTestTriesWhatIsOnScreen:
 
     def test_the_cookies_still_come_from_their_page(self, dialog, tried):
         assert tried()["jar"] is dialog.cookiesList.jar
+
+
+def test_checkup_uses_only_video_id_from_pasted_link(dialog, mocker):
+    made = mocker.patch.object(ytdlp_checkup, "YouTubeCheckup")
+    mocker.patch.object(settings_dialog, "CheckupDialog")
+    dialog.youtubeTestLink.setText("https://youtu.be/abcdefghijk?list=private")
+    dialog.run_youtube_checkup()
+    assert made.call_args.kwargs["video_id"] == "abcdefghijk"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.org/watch?v=abcdefghijk",
+        "https://www.youtube.com/playlist?list=foo",
+        "https://[invalid",
+    ],
+)
+def test_checkup_refuses_non_video_links(dialog, mocker, url):
+    made = mocker.patch.object(ytdlp_checkup, "YouTubeCheckup")
+    warn = mocker.patch.object(settings_dialog.QCustomMessageBox, "warning")
+    dialog.youtubeTestLink.setText(url)
+    dialog.run_youtube_checkup()
+    warn.assert_called_once()
+    made.assert_not_called()

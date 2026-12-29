@@ -38,10 +38,14 @@ from gridplayer.utils.network import (
     ytdl_network_opts,
     ytdl_temp_opts,
 )
-from gridplayer.utils.network_errors import log_failure
 from gridplayer.utils.percent_re import untangle_percent_re
 from gridplayer.utils.qt import translate
-from gridplayer.utils.url_resolve.resolver_yt_dlp import ytdl_client_opts
+from gridplayer.utils.url_resolve.ad_media import is_ad_media
+from gridplayer.utils.url_resolve.resolver_yt_dlp import (
+    _needs_impersonation,
+    ytdl_client_opts,
+)
+from gridplayer.utils.youtube_probe import SAMPLE_BYTES, compare_samples
 
 # yt-dlp patches urllib3 as it is imported; see utils/percent_re.py
 untangle_percent_re()
@@ -87,9 +91,6 @@ TERMINAL_SEQUENCE_PATTERN = re.compile(r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 # fetches after it go through a session and take the session's own.
 REQUEST_TIMEOUT = 20
 
-# enough of the media to prove the host will serve it to us
-SAMPLE_BYTES = 64 * 1024
-
 # what the home page says about the session it served, in the config block
 # the player is set up from
 LOGGED_IN_MARKER = '"LOGGED_IN":true'
@@ -104,9 +105,6 @@ HOME_PAGE_LIMIT = 2 * 1024 * 1024
 YOUTUBE_COOKIE_SITES = ("youtube.com", "google.com")
 
 BYTES_IN_KIB = 1024
-
-HTTP_BAD_REQUEST = 400
-HTTP_FORBIDDEN = 403
 
 
 class YouTubeCheckup(Checkup):
@@ -124,6 +122,7 @@ class YouTubeCheckup(Checkup):
         are_cookies_enabled: bool = True,
         js_runtime_path: str | None = None,
         net_opts=None,
+        video_id: str | None = None,
     ):
         self._log = logging.getLogger(self.__class__.__name__)
 
@@ -140,6 +139,12 @@ class YouTubeCheckup(Checkup):
         self._js_runtime_path = js_runtime_path
         self._net_opts = net_opts
 
+        self._video_url = TEST_VIDEO_URL
+        if video_id is not None:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+                raise ValueError("Invalid YouTube video ID")
+            self._video_url = f"https://www.youtube.com/watch?v={video_id}"
+        self._rate_limited = False
         self._video_info = None
         self._streamlink = None
 
@@ -151,8 +156,8 @@ class YouTubeCheckup(Checkup):
     def intro(self) -> str:
         return translate(
             "yt-dlp Checkup",
-            "Playing a YouTube link, step by step, with the cookies on the"
-            " settings page as they stand now.",
+            "Testing the first 64 KiB of each available format directly and "
+            "through the playback proxy. The decoder is not used.",
         )
 
     @property
@@ -171,7 +176,21 @@ class YouTubeCheckup(Checkup):
                 translate("yt-dlp Checkup", "Resolving a test video"),
                 self.check_resolve,
             ),
-            Check(translate("yt-dlp Checkup", "Fetching the stream"), self.check_fetch),
+            Check(
+                translate("yt-dlp Checkup", "Fetching 1440p video"), self.check_fetch
+            ),
+            Check(
+                translate("yt-dlp Checkup", "Fetching 1080p video"),
+                lambda: self.check_fetch(1080),
+            ),
+            Check(
+                translate("yt-dlp Checkup", "Fetching 720p video"),
+                lambda: self.check_fetch(720),
+            ),
+            Check(
+                translate("yt-dlp Checkup", "Fetching separate audio"),
+                lambda: self.check_fetch(None),
+            ),
         )
 
     def check_version(self) -> CheckResult:
@@ -431,23 +450,30 @@ class YouTubeCheckup(Checkup):
         )
 
     def check_resolve(self) -> CheckResult:
-        """The step playback itself starts with, run on a known-good link."""
+        """Resolve the supplied video or Blender control just once for all probes."""
 
+        self._rate_limited = False
+        self._video_info = None
         logger = _CollectingLogger(self._log)
 
         try:
             self._video_info = self._extract_info(logger)
         except DownloadError as e:
-            return _resolve_failure(_last_line(str(e)))
+            message = _last_line(str(e))
+            if self._video_url != TEST_VIDEO_URL and (
+                "Video unavailable" in message or "Private video" in message
+            ):
+                return CheckResult(CheckStatus.FAILED, message)
+            return _resolve_failure(message)
         except Exception as e:
-            log_failure(self._log, "yt-dlp checkup - resolve failed", e)
-            return CheckResult(CheckStatus.FAILED, str(e))
+            self._log.warning("yt-dlp checkup - resolve failed (%s)", type(e).__name__)
+            return CheckResult(CheckStatus.FAILED, type(e).__name__)
 
         formats = self._video_info.get("formats") or []
 
         #: how many formats yt-dlp found for the test video, and its title
         summary = translate("yt-dlp Checkup", '{FORMATS} formats for "{TITLE}"').format(
-            FORMATS=len(formats), TITLE=self._video_info.get("title") or TEST_VIDEO_URL
+            FORMATS=len(formats), TITLE=self._video_info.get("title") or self._video_url
         )
 
         if logger.warnings:
@@ -462,7 +488,7 @@ class YouTubeCheckup(Checkup):
 
         return CheckResult(CheckStatus.PASSED, summary)
 
-    def check_fetch(self) -> CheckResult:
+    def check_fetch(self, height: int | None = 1440) -> CheckResult:
         """Whether the address that came back actually serves media.
 
         Resolving and playing fail apart from each other: an address the
@@ -476,51 +502,55 @@ class YouTubeCheckup(Checkup):
                 translate("yt-dlp Checkup", "Nothing was resolved to fetch"),
             )
 
-        sample_format = _sample_format(self._video_info)
+        if self._rate_limited:
+            return CheckResult(
+                CheckStatus.SKIPPED,
+                translate("yt-dlp Checkup", "Stopped after HTTP 429"),
+            )
+        sample_format = _sample_format(self._video_info, height)
 
         if sample_format is None:
             return CheckResult(
-                CheckStatus.FAILED,
+                CheckStatus.WARNING if height is not None else CheckStatus.SKIPPED,
+                translate("yt-dlp Checkup", "No direct file available for this check"),
+            )
+
+        direct, proxy = compare_samples(sample_format, self._configure_sample)
+        summary = translate(
+            "yt-dlp Checkup", "Format {FORMAT} · Direct {DIRECT} · Proxy {PROXY}"
+        ).format(
+            FORMAT=_format_name(sample_format),
+            DIRECT=_sample_result(direct),
+            PROXY=_sample_result(proxy),
+        )
+        if direct.status == 429 or (proxy and proxy.status == 429):
+            self._rate_limited = True
+        if not direct.ok or proxy is None or not proxy.ok:
+            return CheckResult(CheckStatus.FAILED, summary)
+        if direct.data != proxy.data:
+            return CheckResult(
+                CheckStatus.WARNING,
+                summary,
+                translate("yt-dlp Checkup", "The returned bytes differ."),
+            )
+        if (
+            direct.status != 206
+            or proxy.status != 206
+            or len(direct.data) != SAMPLE_BYTES
+        ):
+            return CheckResult(
+                CheckStatus.WARNING,
+                summary,
                 translate(
-                    "yt-dlp Checkup", "No format came back with an address to fetch"
+                    "yt-dlp Checkup", "The full requested range was not confirmed."
                 ),
             )
+        return CheckResult(CheckStatus.PASSED, summary)
 
-        try:
-            status, read = self._fetch_sample(sample_format)
-        except OSError as e:
-            return CheckResult(
-                CheckStatus.FAILED,
-                #: ERROR is the system's error
-                translate(
-                    "yt-dlp Checkup", "Could not reach the stream: {ERROR}"
-                ).format(ERROR=e),
-            )
-
-        if status >= HTTP_BAD_REQUEST:
-            return _fetch_failure(status, sample_format)
-
-        if not read:
-            return CheckResult(
-                CheckStatus.FAILED,
-                #: STATUS is an HTTP status code
-                translate(
-                    "yt-dlp Checkup", "The stream answered {STATUS} but sent nothing"
-                ).format(STATUS=status),
-            )
-
-        return CheckResult(
-            CheckStatus.PASSED,
-            #: a test download worked: its HTTP status code, its size, and the format,
-            #: as yt-dlp names it ("18")
-            translate(
-                "yt-dlp Checkup", "HTTP {STATUS}, {KIB} KiB from format {FORMAT}"
-            ).format(
-                KIB=read // BYTES_IN_KIB or 1,
-                FORMAT=_format_name(sample_format),
-                STATUS=status,
-            ),
-        )
+    def _configure_sample(self, session):
+        apply_to_streamlink(session, self._net_opts)
+        if self._jar_in_use is not None:
+            session.http.cookies.update(self._jar_in_use)
 
     @property
     def _jar_in_use(self):
@@ -564,6 +594,7 @@ class YouTubeCheckup(Checkup):
             # colour it by looking at streams a windowed app does not
             # have in the state it expects
             "no_color": True,
+            "noplaylist": True,
             **ytdl_network_opts(self._net_opts),
             **ytdl_temp_opts(),
         }
@@ -575,24 +606,12 @@ class YouTubeCheckup(Checkup):
             options.update(ytdl_client_opts(has_cookies=True))
 
         with YoutubeDL(options) as ydl:
-            return ydl.extract_info(TEST_VIDEO_URL, download=False)
+            return ydl.extract_info(self._video_url, download=False)
 
     def _fetch_home_page(self) -> str:
         page = self._fetch(YOUTUBE_HOME_URL, limit=HOME_PAGE_LIMIT)[1]
 
         return page.decode("utf-8", errors="replace")
-
-    def _fetch_sample(self, sample_format) -> tuple[int, int]:
-        headers = {
-            **(sample_format.get("http_headers") or {}),
-            "Range": f"bytes=0-{SAMPLE_BYTES - 1}",
-        }
-
-        status, sample = self._fetch(
-            sample_format["url"], limit=SAMPLE_BYTES, headers=headers
-        )
-
-        return status, len(sample)
 
     def _fetch(self, url: str, limit: int, headers=None) -> tuple[int, bytes]:
         return fetch_capped(self._session(), url, limit, headers=headers)
@@ -634,17 +653,17 @@ class _CollectingLogger:
         self.warnings = []
 
     def debug(self, message):
-        self._log.debug(message)
+        self._log.debug(_clean_message(message))
 
     def info(self, message):
-        self._log.debug(message)
+        self._log.debug(_clean_message(message))
 
     def warning(self, message):
         self.warnings.append(_clean_message(message))
-        self._log.warning(message)
+        self._log.warning(_clean_message(message))
 
     def error(self, message):
-        self._log.error(message)
+        self._log.error(_clean_message(message))
 
 
 def _stale_hint() -> str:
@@ -814,28 +833,28 @@ def _is_youtube_domain(domain: str) -> bool:
     return any(is_of_site(domain, site) for site in YOUTUBE_COOKIE_SITES)
 
 
-def _sample_format(video_info):
-    """The cheapest format worth proving the site will serve.
-
-    A plain file is what the fetch is meant to test; a playlist address
-    answers with text and says nothing about the media behind it. The
-    smallest one going is enough, and costs the least to ask for.
-    """
-
-    candidates = [
-        fmt
-        for fmt in video_info.get("formats") or []
-        if fmt.get("url") and fmt.get("protocol") in {"http", "https"}
-    ]
-
-    if not candidates:
-        return None
-
-    return min(candidates, key=lambda fmt: fmt.get("tbr") or float("inf"))
+def _sample_format(video_info, height):
+    """Use yt-dlp's highest ranked file at this height, or separate audio."""
+    for fmt in reversed(video_info.get("formats") or []):
+        url = fmt.get("url")
+        if (
+            not url
+            or fmt.get("protocol") not in {"http", "https"}
+            or _needs_impersonation(fmt)
+            or is_ad_media(url)
+        ):
+            continue
+        if height is None:
+            if fmt.get("vcodec") == "none" and fmt.get("acodec") not in {None, "none"}:
+                return fmt
+        elif fmt.get("height") == height and fmt.get("vcodec") not in {None, "none"}:
+            return fmt
+    return None
 
 
 def _format_name(sample_format) -> str:
-    return sample_format.get("format_id") or sample_format.get("ext") or "?"
+    value = str(sample_format.get("format_id") or "")
+    return value if re.fullmatch(r"[0-9]{1,6}(?:-drc)?", value) else "?"
 
 
 def _resolve_failure(message: str) -> CheckResult:
@@ -868,26 +887,18 @@ def _resolve_failure(message: str) -> CheckResult:
     return CheckResult(CheckStatus.FAILED, message)
 
 
-def _fetch_failure(status: int, sample_format) -> CheckResult:
-    #: FORMAT is the format, as yt-dlp names it ("18")
-    summary = translate(
-        "yt-dlp Checkup", "The stream answered HTTP {STATUS} for {FORMAT}"
-    ).format(STATUS=status, FORMAT=_format_name(sample_format))
-
-    if status != HTTP_FORBIDDEN:
-        return CheckResult(CheckStatus.FAILED, summary)
-
-    return CheckResult(
-        CheckStatus.FAILED,
-        summary,
-        translate(
-            "yt-dlp Checkup",
-            "The address resolved but the site refused to serve it. That is"
-            " usually an address signed by a player script that could not be"
-            " run, or cookies belonging to a different address than the one"
-            " asking. Check the JavaScript runtime above.",
-        ),
+def _sample_result(sample):
+    if sample is None:
+        return translate("yt-dlp Checkup", "skipped")
+    if sample.error:
+        return f"{sample.error} ({sample.elapsed_ms} ms)"
+    size = len(sample.data)
+    amount = (
+        f"{size // BYTES_IN_KIB} KiB"
+        if size and not size % BYTES_IN_KIB
+        else f"{size} B"
     )
+    return f"HTTP {sample.status}, {amount} ({sample.elapsed_ms} ms)"
 
 
 def _last_line(message: str) -> str:
@@ -911,4 +922,5 @@ def _last_line(message: str) -> str:
 def _clean_message(message: str) -> str:
     plain = TERMINAL_SEQUENCE_PATTERN.sub("", str(message))
 
+    plain = re.sub(r"https?://[^\s?]+\?\S+", "[URL]", plain)
     return re.sub(r"\s+", " ", plain).strip()

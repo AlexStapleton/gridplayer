@@ -28,6 +28,11 @@ def cookies_of_session(session) -> tuple[StreamCookie, ...]:
 def cookies_of_format(fmt: dict) -> tuple[StreamCookie, ...]:
     """What yt-dlp gives with a format, as the site's own Set-Cookie headers."""
 
+    return _not_stored(format_cookies(fmt)) if fmt.get("cookies") else ()
+
+
+def format_cookies(fmt: dict) -> tuple[StreamCookie, ...]:
+    """Parse the format independently of saved settings for a checkup."""
     said = fmt.get("cookies")
 
     if not said:
@@ -38,7 +43,7 @@ def cookies_of_format(fmt: dict) -> tuple[StreamCookie, ...]:
     # yt-dlp patches urllib3 as it is imported
     untangle_percent_re()
 
-    return _not_stored(
+    return tuple(
         StreamCookie(
             name=name,
             value=morsel.value,

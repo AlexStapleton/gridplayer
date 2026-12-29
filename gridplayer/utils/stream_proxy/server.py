@@ -63,6 +63,7 @@ _BODY_LENGTH_HEADERS = frozenset({"content-length", "transfer-encoding"})
 class _Playback:
     """One URL handed to the player and everything its playlists generate."""
 
+    generation: int = 0
     streams: set[str] = dataclasses.field(default_factory=set)
     sessions: set[str] = dataclasses.field(default_factory=set)
     bases: set[str] = dataclasses.field(default_factory=set)
@@ -102,11 +103,12 @@ class RelayFailure:
 
 
 class StreamProxyServer(LocalHTTPServer):
-    def __init__(self, *args, resolve_source=None, **kwargs):
+    def __init__(self, *args, resolve_source=None, session_setup=None, **kwargs):
         super().__init__(*args, **kwargs)
 
         self._log = logging.getLogger(self.__class__.__name__)
 
+        self._session_setup = session_setup
         self._sessions_lock = Lock()
         self._sessions: dict[str, StreamSession] = {}
 
@@ -153,7 +155,9 @@ class StreamProxyServer(LocalHTTPServer):
         """Create a player-owned URL. Child requests inherit the same owner."""
         owner = "tile-" + uuid4().hex
         with self._playback_lock:
-            self._playbacks[owner] = _Playback()
+            self._playbacks[owner] = _Playback(
+                generation=stream.origin.generation if stream.origin else 0
+            )
         try:
             with self.serving({"owner": owner}):
                 return self.add_stream(stream)
@@ -453,11 +457,16 @@ class StreamProxyServer(LocalHTTPServer):
 
     def _add_session(self, stream_session) -> str:
         playback = self._playback()
-        session_id = self.generate_id((bool(playback), stream_session))
+        # Cookies learned from responses belong to this YouTube lookup.
+        # Its tracks share the pool. Other services retain normal pooling.
+        scope = playback.generation if playback else None
+        session_id = self.generate_id((scope, stream_session))
         with self._sessions_lock:
             if session_id not in self._sessions:
                 self._sessions[session_id] = StreamSession(
-                    stream_session=stream_session, server=self
+                    stream_session=stream_session,
+                    server=self,
+                    setup=self._session_setup,
                 )
             if playback:
                 playback.sessions.add(session_id)
