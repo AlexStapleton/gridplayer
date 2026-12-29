@@ -822,3 +822,10 @@ def test_a_rung_the_proxy_pairs_itself_is_silent_on_its_own():
     paired = Stream(url=MANIFEST, protocol="dash")
 
     assert not _carries_its_own_sound(paired, {MANIFEST})
+
+
+def test_youtube_excludes_explicit_ad_candidates_before_ranking():
+    movie = _muxed_fmt("18")
+    ad = dict(movie, url="https://r.googlevideo.com/videoplayback?source=yt_ads")
+    resolver = _resolver({"extractor_key": "Youtube", "formats": [movie, ad]})
+    assert resolver._raw_streams_main == [movie]

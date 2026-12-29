@@ -76,6 +76,21 @@ GridPlayer stopped after the first lower format failed. Best and Auto now try on
 
 The local `av1` MPV scenario reproduced the failure before the change. It uses synthetic metadata for refused formats 400 and 399. With the change, format 137 played at 1080p with separate audio, both seeks worked and the neighboring 1440p tile continued. The affected tile needed one lookup and one renewal. On Windows, check whether the reported video offers another encoding and whether it reaches first picture. The original 1440p refusal remains open.
 
+## Windows 0.11.3 dual playback
+
+The Windows session recorded ten video failures and one audio failure across two tiles. On tile 2, Best repeated formats 399 and 299 at 1080p and 398 and 136 at 720p. Lookup 8 displayed a picture at 1080p after 5.278 seconds, then reported a 403 opening separate audio even after renewal. The log cannot establish a concurrency restriction, the cause of those refusals or the availability of other formats. SponsorBlock was enabled.
+
+- Best and Auto prioritize one format per eligible alternate codec, then try remaining distinct formats within the existing retry budget. The warning log records the codec count, format count and choice index. The UHD 620 still prefers non-AV1 options.
+- During the first 15 seconds of a load, a separate audio 403 can trigger one reload with the same video format and another audio format in the same language. The limit is per lookup. An active seek, a named quality or live playback prevents this change.
+- Both local MPV scenarios below played two generated 1440p clips with separate audio and passed forward and backward seeks. The healthy tile resolved once. The sound case switched from a refused audio track to AAC that appeared only on renewal. The test waits for the replacement request and a selected audio track because MPV can show a picture before reporting a sound failure. The rotate case refused two synthetic video formats and played VP9 on the next retry.
+- Windows verification remains open. Play each video alone, then together in both orders with Best. Compare the tile, lookup, retry, track, format and first picture lines. Confirm both clocks advance and listen to each tile individually. Check whether the failure follows the video or the order it opens.
+
+### Morphe comparison
+
+Reviewed [Morphe 99002f1](https://github.com/MorpheApp/morphe-patches/tree/99002f12e624a9003d5379faf25a22adb9d04aa1). Its `StreamingDataRequest` associates requests with video IDs and has an ordered client fallback. GridPlayer keeps recovery local to each tile and selects among the formats yt-dlp already returned. It does not inject Android bytecode or copy client identities.
+
+Morphe's `HideAdsPatch` hooks the Android player and its interface. GridPlayer has neither component. Its yt-dlp and Playwright resolvers now exclude media from known Google ad hosts and Googlevideo candidates explicitly identified as `yt_ads`. This filter affects candidate selection only. It cannot remove promotions embedded in the program or distinguish unmarked ads. Like Morphe's separate `SponsorBlockPatch`, the existing SponsorBlock integration can skip community-marked segments according to user settings.
+
 ## Test matrix
 
 | Test | Required evidence |
@@ -103,6 +118,8 @@ Use the same portable build, player, network and two videos for each comparison.
 Run the [dual-stream scenario](../../tests/real_app/dual_1440p.py) from the repository root in a development environment with MPV and FFmpeg including libvpx-vp9, libx264 and AAC. These shell commands use separate output directories. Each run produces an app log, a JSON report and generated media.
 
 ```sh
+GP_TEST_1440P=sound uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-sound
+GP_TEST_1440P=rotate uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-rotate
 GP_TEST_1440P=clean uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-clean
 GP_TEST_1440P=renew uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-renew
 GP_TEST_1440P=alternate uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-alternate
@@ -112,7 +129,7 @@ GP_TEST_1440P=retries uv run python -m tests.real_app.run tests/real_app/dual_14
 GP_TEST_1440P=cancel uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-cancel
 ```
 
-The scenario supplies synthetic yt-dlp metadata and two distinct local source addresses using the same 20-second VP9 test pattern at 24 fps with separate AAC audio. It exercises GridPlayer's format selection, proxy, header renewal and software MPV. Only the retries case enables the default whole-tile retries. The clean, renewal and alternate runs check track dimensions, audio selection, both playback clocks and forward and backward seeks. This measures neither physical audio output nor sustained GPU capacity.
+The scenario supplies synthetic yt-dlp metadata and two distinct local source addresses using the same 20-second VP9 test pattern at 24 fps with separate AAC audio. It exercises GridPlayer's format selection, proxy, header renewal and software MPV. Only the retries and rotate cases enable the default whole-tile retries. The clean, renewal and alternate runs check track dimensions, audio selection, both playback clocks and forward and backward seeks. This measures neither physical audio output nor sustained GPU capacity.
 
 ### Local results after same-height recovery
 

@@ -813,3 +813,106 @@ def test_lower_403_tries_one_other_codec_at_that_height(mocker, quality):
     assert not stream.try_startup_alternative()
     assert block.reset.call_count == 2
     assert block.video_params.stream_quality == quality
+
+
+@pytest.mark.parametrize(
+    ("retry", "hardware", "expected"),
+    [
+        (0, "RTX 5070 Ti", "avc1"),
+        (1, "RTX 5070 Ti", "vp09"),
+        (2, "RTX 5070 Ti", "avc1"),
+        (1, "UHD 620", "vp09"),
+    ],
+)
+def test_retry_rotates_distinct_encodings(mocker, retry, hardware, expected):
+    mocker.patch("gridplayer.models.performance.hardware", return_value=hardware)
+    block = _refused(mocker)
+    block.recovery.retries = retry
+    for index, codec in enumerate(("avc1", "avc1", "vp09")):
+        block.streams[f"1440p [{index}]"] = Stream(
+            str(index), "http", video_codec=codec
+        )
+    assert block.stream.try_startup_alternative()
+    selected = block.streams[block.stream.quality_playing]
+    assert selected.video_codec == expected
+    assert selected.url == ("0", "2", "1")[retry]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "ok",
+        "seek",
+        "late",
+        "same_format",
+        "other_language",
+        "manual",
+        "renewed",
+        "wrong_video",
+        "renewed_language",
+        "renewed_same_id",
+    ],
+)
+def test_early_audio_refusal_reuses_picture_once(mocker, case):
+    import time
+
+    from gridplayer.utils.video_errors import ProxyFailure
+    from gridplayer.widgets.video_frame_mpv import MpvFrame
+
+    block = _refused(
+        mocker, "1440p" if case == "manual" else STREAM_QUALITY_BEST, sound=True
+    )
+    block.driver_class = MpvFrame
+    block.is_seek_on_its_way = case == "seek"
+    stream = block.stream
+    stream.first_frame_ms = 5200
+    stream._loaded_at = time.monotonic() - (30 if case == "late" else 5)
+    tracks = Streams(
+        {
+            "backup": Stream(
+                "other",
+                "http",
+                language="fr" if case == "other_language" else "en",
+                format_id="141" if case == "same_format" else "140",
+                is_audio_only=True,
+            ),
+            "initial": Stream(
+                "denied", "http", language="en", format_id="141", is_audio_only=True
+            ),
+        }
+    )
+    block.streams["1440p"] = Stream("picture", "http_hls", audio_tracks=tracks)
+    commands = block._ctx.commands
+    if case in {"renewed", "wrong_video", "renewed_language", "renewed_same_id"}:
+        fresh = Stream(
+            "fresh",
+            "http",
+            language="de" if case == "renewed_language" else "en",
+            format_id="141" if case == "renewed_same_id" else "140",
+            is_audio_only=True,
+        )
+        commands.renewed_streams.return_value = Streams(
+            {
+                "1440p": Stream(
+                    "new picture",
+                    "http_hls",
+                    format_id="400" if case == "wrong_video" else None,
+                    audio_tracks=Streams({"backup": fresh}),
+                )
+            }
+        )
+    commands.add_stream.side_effect = ["video", "sound"]
+    commands.stream_failure.side_effect = lambda url: (
+        ProxyFailure(url, status=403) if url == "sound" else None
+    )
+    recovered = case in {"ok", "renewed", "wrong_video"}
+    assert stream.try_startup_alternative() == recovered
+    if recovered:
+        assert [call.args[0].url for call in commands.add_stream.call_args_list] == [
+            "picture",
+            "fresh" if case == "renewed" else "other",
+        ]
+        assert not stream.try_startup_alternative()
+        assert block.reset.call_count == 1
+    else:
+        block.reset.assert_not_called()

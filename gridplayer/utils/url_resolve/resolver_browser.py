@@ -16,6 +16,7 @@ from gridplayer.params.static import BrowserMedia
 from gridplayer.settings import Settings
 from gridplayer.utils.list_progress import Throttled
 from gridplayer.utils.network import network_opts
+from gridplayer.utils.url_resolve.ad_media import is_ad_media
 from gridplayer.utils.url_resolve.resolver_base import DirectResolver, URLResolverBase
 from gridplayer.utils.url_resolve.resolver_streamlink import StreamlinkResolver
 from gridplayer.utils.url_resolve.resolver_yt_dlp import YoutubeDLResolver
@@ -47,6 +48,8 @@ def _web(url):
 
 def _kind(response):
     if not response.ok or not _web(response.url) or response.request.method != "GET":
+        return None
+    if is_ad_media(response.url):
         return None
     path = urlsplit(response.url).path.lower()
     mime = response.headers.get("content-type", "").partition(";")[0].strip().lower()

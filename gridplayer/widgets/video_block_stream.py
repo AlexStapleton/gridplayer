@@ -81,6 +81,7 @@ class StreamControl(VideoBlockPart):
         self.lookup_number = 0
         self._alternate_quality = None
         self._startup_limit = 0
+        self._alternate_audio = None
         self.failed_track = ""
         self.failed_status = None
         self.refused_track = ""
@@ -175,6 +176,7 @@ class StreamControl(VideoBlockPart):
         self.lookup_number = next(_LOOKUPS)
         self._alternate_quality = None
         self._startup_limit = 0
+        self._alternate_audio = None
         self.failed_track = ""
         self.failed_status = None
         self.refused_track = ""
@@ -253,14 +255,96 @@ class StreamControl(VideoBlockPart):
                 ):
                     continue
             candidates.append(name)
+        if not candidates:
+            return None
         if performance.hardware() == "UHD 620":
-            candidates.sort(
-                key=lambda name: ladder[name].video_codec in {"av01", "av1"}
+            supported = [
+                name
+                for name in candidates
+                if ladder[name].video_codec not in {"av01", "av1"}
+            ]
+            candidates = supported or candidates
+        # Whole-tile retries re-resolve the page. Spread their existing
+        # alternate attempts over distinct codecs before repeating one.
+        by_codec = {}
+        remaining = []
+        seen = set()
+        for name in candidates:
+            stream = ladder[name]
+            identity = stream.format_id or stream.url
+            if identity in seen:
+                continue
+            seen.add(identity)
+            if stream.video_codec in by_codec:
+                remaining.append(name)
+            else:
+                by_codec[stream.video_codec] = name
+        choices = [*by_codec.values(), *remaining]
+        retries = self._block.recovery.retries
+        index = retries % len(choices) if type(retries) is int else 0
+        self._block._log.warning(
+            "YouTube lookup=%d height=%d alternate codecs=%d formats=%d choice=%d",
+            self.lookup_number,
+            height,
+            len(by_codec),
+            len(choices),
+            index + 1,
+        )
+        return choices[index]
+
+    def _retry_sound(self, current, wanted):
+        """MPV may show the first picture while its separate sound fails."""
+        if (
+            self._alternate_audio is not None
+            or not current.audio_tracks
+            or time.monotonic() - self._loaded_at > 15
+            or self._block.is_seek_on_its_way
+        ):
+            return False
+        tracks = self._with_audio_language(current).audio_tracks
+        _, refused = tracks.best
+        # Renewal is shared by both tracks. Use the new audio URLs without
+        # replacing a working picture or changing the language mid-load.
+        block = self._block
+        renewed = block._ctx.commands.renewed_streams(self._sound_url)
+        if isinstance(renewed, Streams) and self._quality_playing in renewed:
+            fresh = renewed[self._quality_playing]
+            if (
+                fresh.audio_tracks
+                and fresh.format_id == current.format_id
+                and fresh.video_codec == current.video_codec
+                and fresh.language == current.language
+            ):
+                tracks = fresh.audio_tracks
+                self.renewal_result = "Refreshed formats"
+        for name, audio in reversed(tracks.items()):
+            if (
+                audio.language != refused.language
+                or audio.url == refused.url
+                or (refused.format_id and refused.format_id == audio.format_id)
+            ):
+                continue
+            self._alternate_audio = (name, audio)
+            self.note_fallback("Alternate audio after HTTP 403")
+            block._log.warning(
+                "YouTube lookup=%d trying alternate audio format=%s replacement=%s",
+                self.lookup_number,
+                safe_format_id(refused.format_id) or "unknown",
+                safe_format_id(audio.format_id) or "unknown",
             )
-        return next(iter(candidates), None)
+            self.stop_adapting()
+            block.reset(is_link_kept=True)
+            block.status.last_error = None
+            self.load_quality(wanted, keep_picture=True)
+            return True
+        self._block._log.warning(
+            "YouTube lookup=%d no alternate audio in selected language",
+            self.lookup_number,
+        )
+        return False
 
     def try_startup_alternative(self) -> bool:
-        """A renewed YouTube file still refused before the first picture.
+        """A renewed YouTube video or separate audio file failed at startup.
 
         Start a new player for a different file. Never splice the lower
         representation into a range request or change a named quality.
@@ -274,15 +358,16 @@ class StreamControl(VideoBlockPart):
             or self.transport not in {"http", "http_hls"}
         ):
             return False
-        if self._startup_limit and self._alternate_quality:
-            return False
         failure = self.proxy_failure()
         if failure is None or failure.status != 403:
             return False
 
         # MPV can already have displayed video when it reports missing sound.
         sound = self.sound_failure()
-        if self.first_frame_ms is not None and sound is None:
+        if sound is None and (
+            self.first_frame_ms is not None
+            or (self._startup_limit and self._alternate_quality)
+        ):
             return False
         ladder = self.ladder
         if self._quality_playing not in ladder.video_streams:
@@ -307,12 +392,10 @@ class StreamControl(VideoBlockPart):
             height,
             self._youtube_details(),
         )
-        if (
-            sound is not None
-            or not height
-            or wanted not in {STREAM_QUALITY_AUTO, STREAM_QUALITY_BEST}
-        ):
+        if not height or wanted not in {STREAM_QUALITY_AUTO, STREAM_QUALITY_BEST}:
             return False
+        if sound is not None:
+            return self._retry_sound(current, wanted)
         renewed = block._ctx.commands.renewed_streams(self._proxied_urls[0])
         if isinstance(renewed, Streams) and renewed:
             self.renewal_result = "Refreshed formats"
@@ -808,6 +891,7 @@ class StreamControl(VideoBlockPart):
             return
 
         self._startup_limit = 0
+        self._alternate_audio = None
         self._alternate_quality = None
         # picking a rung by hand calls off whatever the pane was about to do
         self._adapt_timer.stop()
@@ -822,7 +906,7 @@ class StreamControl(VideoBlockPart):
 
         return self._quality_playing
 
-    def load_quality(self, wanted_quality: str):
+    def load_quality(self, wanted_quality: str, *, keep_picture=False):
         is_auto = wanted_quality == STREAM_QUALITY_AUTO
 
         ladder = self.ladder
@@ -830,7 +914,10 @@ class StreamControl(VideoBlockPart):
         self._audio_language_playing = self.audio_language
 
         limit = self.auto_height_limit if is_auto else 0
-        if is_auto:
+        if keep_picture:
+            quality = self._quality_playing
+            stream = ladder[quality]
+        elif is_auto:
             quality, stream = performance.fit(
                 ladder, self.performance_profile, self.pane_height_px, limit
             )
@@ -892,6 +979,21 @@ class StreamControl(VideoBlockPart):
             self._sound_url = None
         else:
             stream = self._with_audio_language(stream)
+            if stream.audio_tracks and self._alternate_audio is not None:
+                name, audio = self._alternate_audio
+                if keep_picture:
+                    stream = dataclasses.replace(
+                        stream, audio_tracks=Streams({name: audio})
+                    )
+                elif name in stream.audio_tracks:
+                    candidate = stream.audio_tracks[name]
+                    if (
+                        candidate.format_id == audio.format_id
+                        and candidate.language == audio.language
+                    ):
+                        stream = dataclasses.replace(
+                            stream, audio_tracks=Streams({name: candidate})
+                        )
             url, stream_audio = self._add_to_proxy(self._with_origin(stream, quality))
 
         # Keep the previous registration until both new tracks are ready.

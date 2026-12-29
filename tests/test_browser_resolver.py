@@ -461,3 +461,18 @@ def test_visible_browser_only_on_explicit_interactive_retry(mocker, monkeypatch)
     url_resolve.resolve_url(PAGE, forced=URLResolver.BROWSER)
     assert driver.chromium.launch.call_args.kwargs["headless"] is True
     assert manager.__aexit__.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://ads.doubleclick.net/pre.mp4", None),
+        ("https://r.googlevideo.com/videoplayback?source=yt_ads", None),
+        ("https://r.googlevideo.com/source/yt_ads/video.mp4", None),
+        ("https://r.googlevideo.com/videoplayback?source=youtube&sig=yt_ads", "file"),
+        ("https://notdoubleclick.net/movie.mp4", "file"),
+        ("https://doubleclick.net.example.org/movie.mp4?source=yt_ads", "file"),
+    ],
+)
+def test_discovery_excludes_ad_media_only_on_known_hosts(url, expected):
+    assert browser._kind(_response(url, "video/mp4")) == expected

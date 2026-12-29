@@ -1,5 +1,11 @@
 # Roadmap
 
+## 0.11.4 dual YouTube playback
+
+- [x] [Handle separate audio refusals and rotate video codecs](plans/YOUTUBE_1440P.md#windows-0113-dual-playback) on the affected tile. Verify both cases with two 1440p MPV players and seeks.
+- [x] [Review Morphe](plans/YOUTUBE_1440P.md#morphe-comparison) and filter identifiable ad media from yt-dlp and browser candidates.
+- [ ] Check the reported videos on Windows in both opening orders and compare solo playback with two tiles.
+
 ## 0.11.3 YouTube recovery
 
 - [x] Reproduce [consecutive video refusals at 1440p and 1080p](plans/YOUTUBE_1440P.md#windows-0112-follow-up) and try one other encoding at the lower resolution. Verify playback, seeks and a second tile locally.

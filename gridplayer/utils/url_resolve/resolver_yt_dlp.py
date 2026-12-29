@@ -34,6 +34,7 @@ from gridplayer.utils.network import (
 from gridplayer.utils.network_errors import failure_txt, log_failure
 from gridplayer.utils.percent_re import untangle_percent_re
 from gridplayer.utils.track_language import language_name
+from gridplayer.utils.url_resolve.ad_media import is_ad_media
 from gridplayer.utils.url_resolve.resolver_base import ResolverBase
 from gridplayer.utils.url_resolve.site_cookies import cookies_of_format
 from gridplayer.utils.url_resolve.static import (
@@ -301,7 +302,7 @@ class YoutubeDLResolver(ResolverBase):
         http_streams = [
             fmt
             for fmt in self._video_info.get("formats", [])
-            if fmt.get("url", "").startswith("http")
+            if fmt.get("url", "").startswith("http") and not is_ad_media(fmt["url"])
         ]
 
         # yt-dlp would fetch these posing as a browser, but VLC and the

@@ -13,7 +13,7 @@ from tests.real_app.driver import RangesHandler
 from tests.real_app.media import _ffmpeg, _tone
 
 SETTINGS = {"player/video_driver": "mpv_sw"}
-if os.getenv("GP_TEST_1440P") != "retries":
+if os.getenv("GP_TEST_1440P") not in {"retries", "rotate"}:
     SETTINGS["video_defaults/network_retry_mode"] = "off"
 
 
@@ -21,6 +21,8 @@ def scenario(d):
     case = os.getenv("GP_TEST_1440P", "renew")
     if case not in {
         "clean",
+        "sound",
+        "rotate",
         "renew",
         "alternate",
         "av1",
@@ -98,7 +100,7 @@ def scenario(d):
             if self.headers.get("X-Test-Source") != key:
                 bad_headers.append(key)
                 return self.send_error(400)
-            if path == "/unavailable.mp4":
+            if path in {"/unavailable.mp4", "/denied.mp4"}:
                 return self.send_error(403)
             if path == "/video.mp4" and (
                 (case in {"cancel", "renew"} and key == "right1")
@@ -154,7 +156,41 @@ def scenario(d):
             ],
         }
 
+        if case == "sound" and name == "right":
+            info["formats"][0]["format_id"] = "140"
+            info["formats"].insert(
+                1,
+                {
+                    **info["formats"][0],
+                    "format_id": "141",
+                    "url": f"{base}/unavailable.mp4?{key}",
+                },
+            )
+            # The backup only appears on renewal. Give each track a
+            # distinct name so the proxy can also renew the failed one.
+            info["formats"][1]["tbr"] = 256
+            if key == "right1":
+                info["formats"].pop(0)
         primary = info["formats"][-1]
+        if case == "rotate" and name == "right":
+            # Only VP9 is available. The two refused formats are metadata only.
+            info["formats"].insert(
+                1,
+                {
+                    **primary,
+                    "format_id": "299",
+                    "vcodec": "avc1",
+                    "url": f"{base}/denied.mp4?{key}",
+                },
+            )
+            info["formats"].append(
+                {
+                    **primary,
+                    "format_id": "400",
+                    "vcodec": "av01",
+                    "url": f"{base}/unavailable.mp4?{key}",
+                }
+            )
         if case == "av1" and name == "right":
             # Only the refused requests use synthetic AV1 labels.
             primary.update(format_id="400", vcodec="av01")
@@ -227,7 +263,22 @@ def scenario(d):
                 len(d.cells) == 1 and left.is_playable and left.time > before,
             )
             return
-        d.wait_until(lambda: right.is_playable or right.is_error, "second tile settled")
+        if case == "sound":
+            d.wait_until(
+                lambda: (
+                    right.is_error
+                    or (
+                        requests["/audio.mp4", "right2"]
+                        and right.is_playable
+                        and right.video_driver.media.cur_audio_track is not None
+                    )
+                ),
+                "renewed audio settled",
+            )
+        else:
+            d.wait_until(
+                lambda: right.is_playable or right.is_error, "second tile settled"
+            )
         d.check("headers match each generation", not bad_headers, bad_headers)
         if case == "retries":
             d.check(
@@ -269,10 +320,23 @@ def scenario(d):
             d.check("separate sound selected", media.cur_audio_track is not None)
         d.check(
             "lookup counts",
-            lookups == {"left": 1, "right": 1 if case == "clean" else 2},
+            lookups == {"left": 1, "right": {"clean": 1, "rotate": 4}.get(case, 2)},
             dict(lookups),
         )
-        if case != "clean":
+        if case == "rotate":
+            d.check("first alternate denied", requests["/denied.mp4", "right2"] > 0)
+            d.check("next retry selected VP9", requests["/video.mp4", "right4"] > 0)
+        elif case == "sound":
+            d.check(
+                "audio refused then renewed",
+                all(requests["/unavailable.mp4", key] for key in ("right1", "right2")),
+            )
+            d.check(
+                "alternate audio opened",
+                requests["/audio.mp4", "right2"] > 0,
+            )
+            d.check("only sound failed", right.stream.refused_track == "audio")
+        elif case != "clean":
             d.check(
                 "video refused then renewed",
                 requests["/video.mp4", "right1"] == 1
