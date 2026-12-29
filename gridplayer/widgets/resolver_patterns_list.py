@@ -19,6 +19,7 @@ from gridplayer.models.resolver_patterns import (
     ResolverPatterns,
     ResolverPatternType,
 )
+from gridplayer.params.static import URLResolver
 from gridplayer.utils.qt import translate
 from gridplayer.utils.there import there
 from gridplayer.utils.url_resolve import resolvers
@@ -599,5 +600,8 @@ class ResolverPatternsList(QtWidgets.QWidget):
         combo = QtWidgets.QComboBox(self)
         for resolver_id, resolver_name in resolvers.titles().items():
             combo.addItem(resolver_name, resolver_id)
+        combo.addItem(
+            translate("SettingsDialog", "Playwright fallback"), URLResolver.BROWSER
+        )
 
         return combo

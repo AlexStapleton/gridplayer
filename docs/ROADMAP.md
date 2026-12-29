@@ -11,14 +11,13 @@ two compatibility targets are [streameastos.live](https://streameastos.live/) an
 | Phase | Deliverable | Status |
 | --- | --- | --- |
 | 1 | Upstream playback, portable Windows package and recovery regression tests | Baseline integrated. Live Windows retest pending |
-| 2 | Streamlink routing tests, sample event pages and optional browser discovery | Offline URL matching checked. Implementation next |
+| 2 | Streamlink routing tests, sample event pages and optional browser discovery | Prototype ready for live testing. Nested HLS fixture passed |
 | 3 | Interactive nested players, feed selection and validation | Planned |
 | 4 | Session handling, cleanup and live recovery | Planned |
 | 5 | Windows hardware checks, resource budgets and release testing | Planned |
 
 Keep YouTube on upstream's exclusive yt-dlp route. The 0.11.5 browser resolver, custom
-proxy retries and performance profiles are archived. The baseline package does not
-offer those features. Record results and the next unresolved issue in the tracker
+proxy retries and performance profiles are archived. The testing branch adds a new worker-only Playwright fallback. Record results and the next unresolved issue in the tracker
 after each change. A release requires an explicit publication decision.
 
 # Upstream ideas

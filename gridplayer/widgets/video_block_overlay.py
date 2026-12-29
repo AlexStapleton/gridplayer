@@ -90,6 +90,7 @@ class OverlayControl(VideoBlockPart):
             (overlay.next_file_clicked, block.navigation.next),
             (overlay.stop_clicked, block.stop_playback),
             (overlay.retry_clicked, block.reload),
+            (overlay.browser_clicked, block.opening.try_browser),
             (overlay.next_clicked, block.recovery.skip_now),
             (overlay.details_clicked, block.status.show_error_details),
             (block.time_change, overlay.set_position),

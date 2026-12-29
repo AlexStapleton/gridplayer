@@ -279,6 +279,7 @@ class OverlayBlock(QWidget):
     # the actions of a cell still loading, or failed
     stop_clicked = pyqtSignal()
     retry_clicked = pyqtSignal()
+    browser_clicked = pyqtSignal()
     details_clicked = pyqtSignal()
     next_clicked = pyqtSignal()
 
@@ -319,6 +320,7 @@ class OverlayBlock(QWidget):
         # what a failed cell offers past trying again; its Next goes back
         # where its list is played back to front
         self._has_error_details = False
+        self._can_browse = False
         self._can_go_next = False
         self._is_going_back = False
 
@@ -382,6 +384,7 @@ class OverlayBlock(QWidget):
             (self.play_button, False),
             (self.stop_button, False),
             (self.retry_button, False),
+            (self.browser_button, False),
             (self.details_button, False),
             (self.next_button, False),
         )
@@ -416,6 +419,7 @@ class OverlayBlock(QWidget):
             (self.play_button.clicked, self.play_pause),
             (self.stop_button.clicked, self.stop_clicked),
             (self.retry_button.clicked, self.retry_clicked),
+            (self.browser_button.clicked, self.browser_clicked),
             (self.details_button.clicked, self.details_clicked),
             (self.next_button.clicked, self.next_clicked),
         )
@@ -560,6 +564,9 @@ class OverlayBlock(QWidget):
         self.retry_button = OverlayTextButton(
             text=translate("Overlay", "Try Again"), parent=self
         )
+        self.browser_button = OverlayTextButton(
+            text=translate("Overlay", "Try in browser"), parent=self
+        )
         self.details_button = OverlayTextButton(
             #: button on a cell that failed: shows what went wrong
             text=translate("Overlay", "Details"),
@@ -577,6 +584,7 @@ class OverlayBlock(QWidget):
         self.bottom_bar.addWidget(self.play_button)
         self.bottom_bar.addWidget(self.stop_button)
         self.bottom_bar.addWidget(self.retry_button)
+        self.bottom_bar.addWidget(self.browser_button)
         self.bottom_bar.addWidget(self.details_button)
         self.bottom_bar.addWidget(self.label_progress)
         self.bottom_bar.addWidget(self.progress_bar, 1)
@@ -1110,16 +1118,21 @@ class OverlayBlock(QWidget):
         return self.progress_bar.isEnabled() and OverlayPart.SEEK_BAR in self._parts
 
     def set_error_actions(
-        self, has_details: bool, can_go_next: bool, is_going_back: bool = False
+        self,
+        has_details: bool,
+        can_go_next: bool,
+        is_going_back: bool = False,
+        can_browse: bool = False,
     ) -> None:
         """What a failed cell offers past trying again."""
 
         actions = (has_details, can_go_next, is_going_back)
         shown = (self._has_error_details, self._can_go_next, self._is_going_back)
 
-        if actions == shown:
+        if actions == shown and can_browse == self._can_browse:
             return
 
+        self._can_browse = can_browse
         self._has_error_details = has_details
         self._can_go_next = can_go_next
         self._is_going_back = is_going_back
@@ -1421,6 +1434,7 @@ class OverlayBlock(QWidget):
                 (self.play_button, mode is OverlayMode.STOPPED),
                 (self.stop_button, mode is OverlayMode.LOADING),
                 (self.retry_button, is_error),
+                (self.browser_button, is_error and self._can_browse),
                 (self.details_button, is_error and self._has_error_details),
                 (self.next_button, is_error and self._can_go_next),
             )
@@ -1592,6 +1606,7 @@ class OverlayBlock(QWidget):
             self.play_button,
             self.stop_button,
             self.retry_button,
+            self.browser_button,
             self.details_button,
             self.label_progress,
             self.progress_bar,

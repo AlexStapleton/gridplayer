@@ -9,6 +9,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 from gridplayer.models.media_list import is_strm_file_name
 from gridplayer.models.resolver_patterns import ResolverPatterns
 from gridplayer.models.video import is_http_url
+from gridplayer.params.static import URLResolver
 from gridplayer.settings import Settings
 from gridplayer.utils.errors.list_errors import host_of
 from gridplayer.utils.errors.network_errors import log_failure
@@ -29,7 +30,7 @@ from gridplayer.utils.media_lists.list_progress import (
 from gridplayer.utils.media_lists.strm import read_strm
 from gridplayer.utils.misc import is_url
 from gridplayer.utils.off_thread import interface_first
-from gridplayer.utils.url_resolve import resolvers
+from gridplayer.utils.url_resolve import resolver_browser, resolvers
 from gridplayer.utils.url_resolve.static import (
     BadURLException,
     NoResolverPlugin,
@@ -173,6 +174,8 @@ class VideoURLResolverWorker(QObject):
 
             return self._list(url, e.info)
         except BadURLException as e:
+            if strm is None and self._browser_rule(url):
+                return self.resolve_browser(url, interactive=False)
             self._log.error(e)
             return self._error(resolve_error(e, url))
         except Exception as e:
@@ -182,10 +185,40 @@ class VideoURLResolverWorker(QObject):
         # no resolver claimed the URL. Emitting this would raise on the way
         # out of the worker thread and leave the video stuck on "loading"
         if resolved is None:
+            if strm is None and self._browser_rule(url):
+                return self.resolve_browser(url, interactive=False)
             self._log.error(f"No resolver was able to handle {url}")
             return self._error(unresolved_error(url))
 
         self.url_resolved.emit(resolved)
+
+    def _browser_rule(self, url: str) -> bool:
+        if not resolver_browser.eligible(url):
+            return False
+        patterns = Settings().get("streaming/resolver_patterns")
+        return patterns.get_resolver(url) == URLResolver.BROWSER
+
+    def resolve_browser(self, url: str, interactive: bool = True) -> None:
+        self.resolving.emit("Playwright")
+        try:
+            video = resolver_browser.discover_video(
+                url, self.stop, interactive=interactive
+            )
+        except ReadingStopped:
+            return
+        except Exception as exc:
+            self._log.warning("Browser discovery ended (%s)", type(exc).__name__)
+            reason = (
+                str(exc)
+                if isinstance(exc, resolver_browser.DiscoveryError)
+                else "Browser discovery failed"
+            )
+            self._unplayable(
+                ShownError(title=reason, where="Playwright", is_retryable=False)
+            )
+            return
+        if not self.stop.is_set():
+            self.url_resolved.emit(video)
 
     def _tell_reading(self, what: str, count: int, of: int | None = None) -> None:
         self.reading.emit(reading_txt(what, count, of)[0])
@@ -227,6 +260,7 @@ class VideoURLResolver(QObject):
     failed = pyqtSignal(object)
 
     _resolve_url = pyqtSignal(str, object)
+    _resolve_browser = pyqtSignal(str)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -249,6 +283,7 @@ class VideoURLResolver(QObject):
         self.worker.failed.connect(self._on_failed)
 
         self._resolve_url.connect(self.worker.resolve)
+        self._resolve_browser.connect(self.worker.resolve_browser)
 
         self._thread.start()
 
@@ -287,6 +322,11 @@ class VideoURLResolver(QObject):
 
         self._is_busy = True
         self._resolve_url.emit(url, headers)
+
+    def resolve_browser(self, url: str) -> None:
+        if not self._is_closed:
+            self._is_busy = True
+            self._resolve_browser.emit(url)
 
     # results posted just before cleanup still arrive after it
     def _on_resolved(self, video: ResolvedVideo) -> None:

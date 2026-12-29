@@ -2,6 +2,31 @@
 
 [Roadmap](../ROADMAP.md) · [Baseline evidence](UPSTREAM_REVIEW.md) · [Legacy implementation](https://github.com/AlexStapleton/gridplayer/tree/b413728f/gridplayer/utils/url_resolve)
 
+## Try the prototype
+
+1. Extract the Windows browser artifact and the portable ZIP inside it to a new
+   folder. Launch GridPlayer.exe with Microsoft Edge installed. The app includes
+   Playwright and its driver. No Python installation or existing browser profile
+   is needed. For a source checkout, install the browser extra with
+   `uv sync --extra browser`. Outside Windows install Chromium with
+   `uv run --extra browser playwright install chromium` or set GP_CHROMIUM_PATH.
+2. Paste an authorized **event URL**. After normal resolution fails, choose
+   **Try in browser**. Press Play in the new window within 60 seconds. Use Stop
+   in the tile to cancel. A successful handoff closes the window automatically.
+3. For automatic passive discovery on a trusted host, open Settings → Link
+   Resolution → Resolver priority patterns. Add its exact hostname as a host
+   pattern and select **Playwright fallback**. This tries a 12-second headless
+   session on unsupported pages. A visible retry remains available for clicks.
+4. Enable debug logging to see candidate kinds, response status, elapsed time and
+   the selected handoff. Review logs before sharing because other resolvers and
+   native players may record URLs.
+
+Only one discovery runs at once. Up to three candidates are tried, manifests
+first. HLS goes to Streamlink, DASH to yt-dlp and direct MP4/WebM to Direct.
+The session closes before native playback. Login state, cookies and custom
+headers are not transferred. Session-bound streams may fail. A preview may
+win over the desired feed. Neither site has been verified live.
+
 ## Goal and evidence
 
 A user opens an authorized event in a tile, chooses a feed if needed, presses Play when
@@ -30,24 +55,24 @@ the limitation. Keep credentials, signed links and cookies out of tickets and fi
 
 ## Phase 2 · Get one authorized event playing
 
-**First change** — Build deterministic local HTTP fixtures using tests/support/net.py.
+**Fixture** — tests/test_browser_discovery.py uses tests/support/net.py.
 Serve a schedule, an event page with a nested cross-origin player on another loopback
 port, a delayed HLS response, a known clip and a non-media page. Use local media
-with permission. Default tests run offline. Run real browser tests in a separate job.
+with permission. Default tests run offline. Set GP_TEST_BROWSER=1 to include the Chromium test. The Windows build runs it before packaging.
 
-- [ ] Add resolver-order tests before wiring Playwright. Recognized YouTube URLs
+- [x] Add resolver-order tests before wiring Playwright. Recognized YouTube URLs
   stay exclusive to yt-dlp. Direct media, working Streamlink plugins, local files
   and successful yt-dlp resolutions launch zero browser processes.
 - [ ] Check Streamlink's normal plugin match and redirects first. If a supported
   embedded URL is available, pass it to StreamlinkResolver once. Add a small
   site plugin only for a demonstrated stable URL shape. Cover false positives,
   redirects and unsupported hosts. Never download executable plugins from a page.
-- [ ] Offer **Try in browser** after an unsupported web page, plus an explicit
+- [x] Offer **Try in browser** after an unsupported web page, plus an explicit
   per-host opt-in through resolver patterns. Keep default settings unchanged.
   An unavailable browser should offer installation guidance and leave all other
   resolvers usable. Do not trigger a browser from background proxy refresh.
-- [ ] Add a typed ResolverBase adapter under gridplayer/utils/url_resolve. The
-  registry in resolvers.py loads classes while checking exclusivity. Defer the
+- [x] Use a typed adapter in VideoURLResolverWorker outside the global registry
+  so background renewals cannot open a browser. Defer the
   Playwright import and process start until the browser route is actually chosen.
   Use the existing worker and cancellation path. Keep the optional Python extra
   and Windows Edge support independent of the yt-dlp JavaScript runtime.
@@ -114,3 +139,4 @@ Append a row for each trial. Use a sanitized host and event type, never private 
 | Build | Fixture or site | Playback and interaction | Result | Next action |
 | --- | --- | --- | --- | --- |
 | ab1435d6 | Both target hosts, offline matching | Streamlink 8.6.3 without redirect | No built-in match for tested paths | Implement local schedule and nested event fixture |
+| Prototype | Nested loopback event | Real Chromium, delayed manifest and Streamlink | HLS resolved | Test native playback and a live event |

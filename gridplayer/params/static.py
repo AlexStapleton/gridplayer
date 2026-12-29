@@ -746,6 +746,7 @@ class URLResolver:
 
     STREAMLINK = "streamlink"
     YT_DLP = "yt_dlp"
+    BROWSER = "browser"
     DIRECT = "direct"
 
 

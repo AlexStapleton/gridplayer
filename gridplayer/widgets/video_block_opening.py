@@ -33,6 +33,16 @@ class OpeningControl(VideoBlockPart):
         super().__init__(block)
 
         self.url_resolver = self._make_resolver()
+        self._browser_retry = False
+
+    def try_browser(self) -> None:
+        # Only the explicit retry gets a visible window. Never persist this
+        # in a playlist or propagate it to a later automatic reload.
+        self._browser_retry = True
+        try:
+            self._block.reload()
+        finally:
+            self._browser_retry = False
 
     @property
     def played_uri(self) -> Path | str:
@@ -117,7 +127,12 @@ class OpeningControl(VideoBlockPart):
 
         if self.is_resolved_first:
             block.status.show_resolving_link()
-            self.url_resolver.resolve(str(block.video_params.uri), block.item_headers)
+            if self._browser_retry:
+                self.url_resolver.resolve_browser(str(block.video_params.uri))
+            else:
+                self.url_resolver.resolve(
+                    str(block.video_params.uri), block.item_headers
+                )
         else:
             self._open(block.video_params.uri)
 

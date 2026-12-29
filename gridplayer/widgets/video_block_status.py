@@ -27,6 +27,7 @@ from gridplayer.utils.errors.video_errors import (
 from gridplayer.utils.gl_window_size import repaint_now
 from gridplayer.utils.players.media_libs import MediaLib
 from gridplayer.utils.qt import translate
+from gridplayer.utils.url_resolve.resolver_browser import eligible
 from gridplayer.widgets.video_block_guards import VideoBlockPart
 from gridplayer.widgets.video_overlay import OverlayMode
 from gridplayer.widgets.video_status import LoadStage, StepState, step_label
@@ -254,6 +255,7 @@ class StatusControl(VideoBlockPart):
         if mode is OverlayMode.ERROR:
             self._block.overlay.set_error_actions(
                 has_details=self.last_error is not None,
+                can_browse=eligible(self._block.video_params.uri),
                 can_go_next=self._block.recovery.can_skip,
                 is_going_back=self._block.recovery.is_going_back,
             )

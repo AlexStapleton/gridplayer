@@ -1,8 +1,8 @@
-name: Windows portable baseline
+name: Windows browser test
 
 on:
   push:
-    branches: [upstream-integration]
+    branches: [test/playwright-streamlink]
   workflow_dispatch:
 
 permissions:
@@ -36,7 +36,15 @@ jobs:
           command -v zip
           command -v 7z
           test -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
-      - name: Package upstream playback for Windows x64
+      - name: Test browser discovery against a local event page
+        env:
+          GP_TEST_BROWSER: "1"
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          uv run --locked --extra browser python -m pytest -n0 -q tests/test_browser_discovery.py tests/test_youtube_upstream_baseline.py tests/test_stream_proxy_refresh.py
+      - name: Package optional browser support for Windows x64
+        env:
+          GP_BUILD_BROWSER: "1"
         run: |
           just stamp-dev-version
           just build-win-package
@@ -46,6 +54,9 @@ jobs:
           7z x -bd -o"$RUNNER_TEMP/portable" dist/*-portable.zip > /dev/null
           app="$RUNNER_TEMP/portable/GridPlayer"
           test -d "$app/portable_data"
+          driver="$app/_internal/playwright/driver"
+          "$driver/node.exe" "$driver/package/cli.js" --version
+          test -s "$app"/_internal/streamlink-*.dist-info/METADATA
           "$app/GridPlayer.exe" --self-check "$PWD/tests/data/self_check.mp4" \
             > "$RUNNER_TEMP/self-check.txt" || failed=1
           cat "$RUNNER_TEMP/self-check.txt"
@@ -53,7 +64,7 @@ jobs:
           [ -z "$failed" ]
       - uses: actions/upload-artifact@v7
         with:
-          name: GridPlayer-win64-portable
+          name: GridPlayer-browser-win64-portable
           path: dist/*-portable.zip
           if-no-files-found: error
           retention-days: 14
