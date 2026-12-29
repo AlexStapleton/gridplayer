@@ -361,3 +361,31 @@ def test_a_renewed_audio_track_that_is_gone_falls_back_to_the_best_one():
     )
 
     assert _pick_stream(fresh_streams, served).url == "http://audio/high"
+
+
+def test_retry_can_reuse_a_temporarily_refused_renewal(upstream, proxy, mocker):
+    """A page reload during the cooldown can recover with the first renewal."""
+    clock = mocker.patch("gridplayer.utils.stream_proxy.server.time")
+    clock.monotonic.return_value = 100
+    upstream.replies = dict.fromkeys(("/first", "/renewed", "/retry"), (403, b"wait"))
+
+    def stream(path):
+        return Stream(
+            url=url_of(upstream, path),
+            protocol="http",
+            session=SESSION,
+            origin=StreamOrigin(PAGE_URL, "1440p"),
+        )
+
+    resolved = ResolvedVideo("t", False, Streams({"1440p": stream("/renewed")}))
+    resolve = mocker.Mock(return_value=resolved)
+    server = proxy(resolve)
+    first = requests.get(server.add_stream(stream("/first")), timeout=5)
+    assert first.status_code == 403
+
+    clock.monotonic.return_value += 5
+    upstream.replies["/renewed"] = (200, b"media")
+    retry = requests.get(server.add_stream(stream("/retry")), timeout=5)
+    assert retry.content == b"media"
+    resolve.assert_called_once()
+    assert upstream.requested == ["/first", "/renewed", "/retry", "/renewed"]

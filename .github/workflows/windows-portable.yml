@@ -1,0 +1,59 @@
+name: Windows portable baseline
+
+on:
+  push:
+    branches: [upstream-integration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-portable-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - uses: extractions/setup-just@v4
+      - name: Prepare Windows packaging tools
+        run: |
+          choco install wget zip -y --no-progress
+          command -v wget
+          command -v zip
+          command -v 7z
+          test -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+      - name: Package upstream playback for Windows x64
+        run: |
+          just stamp-dev-version
+          just build-win-package
+          mv dist/*-portable.zip "dist/GridPlayer-${GITHUB_SHA:0:8}-win64-portable.zip"
+      - name: Check portable playback with MPV and VLC
+        run: |
+          7z x -bd -o"$RUNNER_TEMP/portable" dist/*-portable.zip > /dev/null
+          app="$RUNNER_TEMP/portable/GridPlayer"
+          test -d "$app/portable_data"
+          "$app/GridPlayer.exe" --self-check "$PWD/tests/data/self_check.mp4" \
+            > "$RUNNER_TEMP/self-check.txt" || failed=1
+          cat "$RUNNER_TEMP/self-check.txt"
+          cat "$app/portable_data/self-check.txt" 2> /dev/null || true
+          [ -z "$failed" ]
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GridPlayer-win64-portable
+          path: dist/*-portable.zip
+          if-no-files-found: error
+          retention-days: 14
