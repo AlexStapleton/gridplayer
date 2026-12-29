@@ -104,3 +104,18 @@ def test_youtube_report_limits_formats_to_codec_names_and_numeric_itags():
     assert json.loads(safe_report(dict.fromkeys(fields, "https://private/?token"))) == {
         "attempts": []
     }
+
+
+def test_final_youtube_failure_is_separate_from_original_refusal():
+    from gridplayer.dialogs.playback_stats import safe_fields
+
+    fields = {
+        "tile_number": 4,
+        "lookup_number": 12,
+        "refused_status": 403,
+        "refused_track": "video",
+        "failed_status": 404,
+        "failed_track": "audio",
+    }
+    assert safe_fields(fields) == {**fields, "attempts": []}
+    assert safe_fields(dict.fromkeys(fields, "private")) == {"attempts": []}

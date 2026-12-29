@@ -813,6 +813,7 @@ class VideoBlock(QWidget):
     def network_error(self):
         if self.stream.try_next_feed() is True:
             return
+        self.stream.note_youtube_failure()
         if not self.recovery.is_reload_futile and self.recovery.schedule_retry():
             return
 

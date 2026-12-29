@@ -45,6 +45,29 @@ The December 28 Windows log recorded five startup refusals for the 1440p video t
 
 Version 0.11.1 logs alternate encoding selection, lower resolution attempts, unavailable lower heights and repeated 403 responses after a downgrade. No retry limits have changed. Compare the same video alone at 1080p and Best and capture the playback report for each attempt. Keep the original upstream refusal open.
 
+## Windows 0.11.1 follow-up
+
+The new process recorded four initial 1440p video refusals (HTTP 403) and four automatic 1080p selections from refreshed formats. The default remained Best. The log contains no second MPV −13 or lower-quality 403 for any of those attempts. It does not establish that the server rejected 1080p, which format was selected, or why 1440p was refused. The cloud network denied the watch-page connection before it reached YouTube.
+
+Two separate problems were reproduced locally with generated media.
+
+- Since 0.10.0, Best used the first format at the lower height when recovering from a refusal, despite resolver order placing the highest-ranked one last. With a broken first 1080p option and a working second one, the player stopped. Version 0.11.2 respects Best within the chosen height. Auto, named selections and retry budgets are unchanged.
+- A 1080p video refusal produced a second MPV −13 and another 403 line. An audio 404 after a successful 1080p video open produced the same warning-level gap as the Windows report. This is a possible explanation only. Version 0.11.2 records the final track and HTTP status separately from the initial refusal before the proxy releases them.
+
+Next capture the final error details and playback report for the same video with Best and an explicit 1080p selection. Compare selected format, transport, first frame and audio. No raw signed links or credentials are needed.
+
+### Reading the YouTube failure log
+
+In 0.11.2, leave logging at Warning. Reproduce once with Best and once with 1080p selected before opening the video. Copy the lines containing `YouTube` for the affected tile from `gridplayer.log` and use **Playback Statistics → Copy report** before closing it. Review other log lines for personal information before sharing. The following fields are specific to these diagnostic entries.
+
+- Group lines by `lookup`. Use `tile` to follow a tile across new lookups. These numbers are local to the running process. The initial attempt has `retry=0`.
+- A renewal line identifies the track, HTTP status and whether the refusal occurred on open or while fetching a later piece. `replacement=True` means a replacement mapping was available. It does not guarantee that the server accepted it.
+- Compare requested mode, selected height, numeric format ID, video codec, transport, separate audio flag and application and yt-dlp versions. An unknown value means the information was unavailable or outside the allowed fields.
+- A fallback selection records an attempt. A first-picture entry confirms video reached the display. Its elapsed time starts at page lookup. In the failure line, `load_ms` measures time since loading the selected stream and `first_frame_ms=none` means the tile had not reported a picture.
+- The copied report keeps `refused_track` and `refused_status` for the initial refusal and `failed_track` and `failed_status` for the last observed proxy failure. `kind=no_proxy_error` means the proxy had no recorded failure at cleanup. It cannot establish a decoder fault.
+
+The local MPV tests distinguished a 1080p video 403 before first picture from an audio 404 after first picture. A separate successful test recorded a 1440p VP9 refusal, a switch to 1080p H.264 and a first picture. These controlled results do not identify the cause of the Windows refusal.
+
 ## Test matrix
 
 | Test | Required evidence |
@@ -75,6 +98,7 @@ Run the [dual-stream scenario](../../tests/real_app/dual_1440p.py) from the repo
 GP_TEST_1440P=clean uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-clean
 GP_TEST_1440P=renew uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-renew
 GP_TEST_1440P=alternate uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-alternate
+GP_TEST_1440P=downgrade uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-downgrade
 GP_TEST_1440P=retries uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-retries
 GP_TEST_1440P=cancel uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-cancel
 ```
@@ -88,6 +112,7 @@ The scenario supplies synthetic yt-dlp metadata and two distinct local source ad
 | Clean | Pass | Both tracks measured 2560×1440 with one lookup each. |
 | Renew | Pass | The right tile received one 403 and retried with a fresh URL and matching header. Both tracks stayed at 2560×1440. The left tile required no additional lookup. |
 | Alternate | Pass | After two VP9 refusals, the player opened H.264 with the renewed headers. Both tiles measured 2560×1440. The server received no 1080p requests. The copied report identified both formats. |
+| Downgrade | Pass | After two video refusals, Best picked the preferred 1920×1080 file and skipped the unavailable alternative. The neighboring tile stayed at 2560×1440. Both had audio and the recovered tile sought forward and back. |
 | Retries | Pass | With persistent refusal, the initial attempt and three retries each made one fresh lookup and one renewal. All eight URLs were requested once. The final error retained HTTP 403 and the neighbor continued. |
 | Cancel | Pass | Closing the second tile during renewal left the first playing. The late result did not reopen the closed tile. |
 

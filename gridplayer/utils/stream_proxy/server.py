@@ -400,7 +400,7 @@ class StreamProxyServer(LocalHTTPServer):
         fresh_stream = _pick_stream(streams, stream)
 
         if fresh_stream is None:
-            self._log.warning(f"Resolved source has no {stream.origin.quality} stream")
+            self._log.warning("Resolved source has no matching stream")
             return None
 
         fresh_stream = dataclasses.replace(fresh_stream, origin=stream.origin)
@@ -859,6 +859,22 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
                 return None
             return self._renew_piece(query["stream_id"], stored, error)
 
+    def _refresh_after_refusal(self, stream_id, stored, status, stage):
+        started = time.monotonic()
+        fresh = self.server.refresh_stream(stream_id, stale=stored)
+        if stored and stored.origin and stored.origin.generation:
+            self._log.warning(
+                "YouTube renewal lookup=%d track=%s stage=%s status=%d "
+                "replacement=%s elapsed_ms=%d",
+                stored.origin.generation,
+                "audio" if stored.is_audio_only else "video",
+                stage,
+                status,
+                fresh is not None,
+                round((time.monotonic() - started) * 1000),
+            )
+        return fresh
+
     def _renew_piece(self, stream_id, stored, error):
         cause = getattr(error, "err", None)
         if (
@@ -868,7 +884,9 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
         ):
             return None
         self._is_refresh_allowed = False
-        fresh = self.server.refresh_stream(stream_id, stale=stored)
+        fresh = self._refresh_after_refusal(
+            stream_id, stored, cause.response.status_code, "piece"
+        )
         if (
             fresh is None
             or fresh.protocol != "http"
@@ -893,7 +911,12 @@ class ProxyRequestHandler(BaseHTTPRequestHandler):
         if failure.is_expired and self._is_refresh_allowed:
             self._is_refresh_allowed = False
 
-            if self.server.refresh_stream(stream_id, stale=stored) is not None:
+            if (
+                self._refresh_after_refusal(
+                    stream_id, stored, failure.response.status_code, "open"
+                )
+                is not None
+            ):
                 self._log.debug("Stream URLs renewed, retrying request")
                 return True
 

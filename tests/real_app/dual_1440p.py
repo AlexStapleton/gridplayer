@@ -19,7 +19,7 @@ if os.getenv("GP_TEST_1440P") != "retries":
 
 def scenario(d):
     case = os.getenv("GP_TEST_1440P", "renew")
-    if case not in {"clean", "renew", "alternate", "retries", "cancel"}:
+    if case not in {"clean", "renew", "alternate", "downgrade", "retries", "cancel"}:
         raise ValueError(case)
     folder = d.out / "media"
     folder.mkdir(exist_ok=True)
@@ -63,6 +63,7 @@ def scenario(d):
             "alternate.mp4",
             cwd=folder,
         )
+    if case in {"alternate", "downgrade"}:
         _ffmpeg(
             "-i",
             "video.mp4",
@@ -89,9 +90,14 @@ def scenario(d):
             if self.headers.get("X-Test-Source") != key:
                 bad_headers.append(key)
                 return self.send_error(400)
+            if path == "/unavailable.mp4":
+                return self.send_error(403)
             if path == "/video.mp4" and (
                 (case in {"cancel", "renew"} and key == "right1")
-                or (case in {"alternate", "retries"} and key.startswith("right"))
+                or (
+                    case in {"alternate", "downgrade", "retries"}
+                    and key.startswith("right")
+                )
             ):
                 return self.send_error(403)
             return super().do_GET()
@@ -140,8 +146,8 @@ def scenario(d):
             ],
         }
 
+        primary = info["formats"][-1]
         if case == "alternate":
-            primary = info["formats"][-1]
             info["formats"].insert(
                 1,
                 {
@@ -151,6 +157,7 @@ def scenario(d):
                     "url": f"{base}/alternate.mp4?{key}",
                 },
             )
+        if case in {"alternate", "downgrade"}:
             info["formats"].insert(
                 1,
                 {
@@ -160,6 +167,16 @@ def scenario(d):
                     "format_id": "137",
                     "vcodec": "avc1",
                     "url": f"{base}/low.mp4?{key}",
+                },
+            )
+        if case == "downgrade":
+            info["formats"].insert(
+                1,
+                {
+                    **info["formats"][1],
+                    "format_id": "248",
+                    "vcodec": "vp09",
+                    "url": f"{base}/unavailable.mp4?{key}",
                 },
             )
         return info
@@ -225,7 +242,9 @@ def scenario(d):
         for tile in (left, right):
             media = tile.video_driver.media
             size = media.cur_video_track.video_dimensions
-            d.check("decoded dimensions", tuple(size) == (2560, 1440), size)
+            lower = case == "downgrade" and tile is right
+            expected = (1920, 1080) if lower else (2560, 1440)
+            d.check("decoded dimensions", tuple(size) == expected, size)
             d.check("separate sound selected", media.cur_audio_track is not None)
         d.check(
             "lookup counts",
@@ -255,4 +274,10 @@ def scenario(d):
                 report,
             )
             d.check("no downgrade", not any(path == "/low.mp4" for path, _ in requests))
+        if case == "downgrade":
+            d.check("preferred 1080p requested", requests["/low.mp4", "right2"] > 0)
+            d.check(
+                "skipped unavailable format",
+                not any(path == "/unavailable.mp4" for path, _ in requests),
+            )
         d.check("headers valid through seeks", not bad_headers, bad_headers)

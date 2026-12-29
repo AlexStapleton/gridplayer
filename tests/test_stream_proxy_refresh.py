@@ -519,7 +519,9 @@ def test_slow_refresh_cannot_overwrite_newer_mapping(proxy, mocker):
     assert server.get_stream(key) is latest
 
 
-def test_new_youtube_lookup_cannot_replay_rejected_renewal(proxy, upstream, mocker):
+def test_new_youtube_lookup_cannot_replay_rejected_renewal(
+    proxy, upstream, mocker, caplog
+):
     clock = mocker.patch("gridplayer.utils.stream_proxy.server.time")
     clock.monotonic.return_value = 1
     upstream.replies = dict.fromkeys(("/a", "/b", "/c"), (403, b"expired"))
@@ -545,6 +547,12 @@ def test_new_youtube_lookup_cannot_replay_rejected_renewal(proxy, upstream, mock
     clock.monotonic.return_value += 2
     assert open_video("/c", 2).content == b"fresh"
     assert upstream.requested == ["/a", "/b", "/c", "/d"]
+    for lookup in (1, 2):
+        assert (
+            f"YouTube renewal lookup={lookup} track=video stage=open status=403 replacement=True"
+            in caplog.text
+        )
+    assert PAGE_URL not in caplog.text
 
 
 def test_youtube_split_tracks_share_lookup_but_late_result_stays_isolated(proxy):

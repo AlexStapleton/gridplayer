@@ -21,9 +21,21 @@ def scenario(d):
     class Files(RangesHandler):
         def do_GET(self):
             path, _, key = self.path.partition("?")
+            if path == "/audio.mp4" and key == "lowaudio2":
+                return self.send_error(404)
             if (path == "/audio.mp4" and key in {"sound1", "silent1", "silent2"}) or (
                 path == "/video.mp4"
-                and key in {"high1", "high2", "both1", "both2", "low-both"}
+                and key
+                in {
+                    "high1",
+                    "high2",
+                    "both1",
+                    "both2",
+                    "low-both",
+                    "lowaudio1",
+                    "lowaudio2",
+                    "bad-low",
+                }
             ):
                 denied[key] += 1
                 return self.send_error(403)
@@ -53,11 +65,16 @@ def scenario(d):
                 audio_tracks=Streams({"Sound": audio}),
             )
             low = replace(video, url=f"{base}/video.mp4?low-{self.name}")
+            formats = {"1080p": low, "1440p": video}
+            if self.name == "high":
+                # Resolvers list less preferred formats first.
+                bad = replace(low, url=f"{base}/video.mp4?bad-low")
+                formats = {"1080p [other]": bad, **formats}
             return ResolvedVideo(
                 title=self.name,
                 youtube_id="local-video",
                 is_live=False,
-                streams=Streams({"1080p": low, "1440p": video}),
+                streams=Streams(formats),
             )
 
     with patch(
@@ -71,6 +88,7 @@ def scenario(d):
             ("high", "1080p"),
             ("both", None),
             ("silent", None),
+            ("lowaudio", None),
         ):
             before = neighbor.time
             d.open(base + "/" + name)
@@ -94,6 +112,8 @@ def scenario(d):
                     tile.is_playable
                     and tile.video_driver.media.cur_audio_track is not None,
                 )
+            elif name == "lowaudio":
+                d.wait_until(lambda tile=tile: tile.is_error, "fallback audio failed")
             elif name == "silent":
                 d.wait_until(lambda tile=tile: tile.is_error, "sound error")
                 d.check(
@@ -112,6 +132,15 @@ def scenario(d):
             dialog = PlaybackDialog(tile)
             report = json.loads(dialog.report)
             dialog.close()
+            if name == "high":
+                d.check("skipped lower-ranked file", denied["bad-low"] == 0)
+            if name == "lowaudio":
+                d.check(
+                    "final audio error survives cleanup",
+                    report.get("failed_track") == "audio"
+                    and report.get("failed_status") == 404,
+                    report,
+                )
             if name != "sound":
                 d.check(
                     "report identifies refusal",
@@ -123,7 +152,7 @@ def scenario(d):
             d.check(
                 "selected quality in report",
                 report.get("selected_height")
-                == (1080 if name in {"high", "both"} else 1440),
+                == (1080 if name in {"high", "both", "lowaudio"} else 1440),
             )
             d.check(
                 "one renewal",

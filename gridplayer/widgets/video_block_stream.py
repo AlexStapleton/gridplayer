@@ -8,6 +8,8 @@ a dub served as a ladder of its own is here, as it takes a reload.
 """
 
 import dataclasses
+import re
+import sys
 import time
 from itertools import count
 from urllib.parse import urlsplit
@@ -21,7 +23,12 @@ from gridplayer.models.audio_selection import (
     AudioLanguage,
     AudioPreferred,
 )
-from gridplayer.models.playback_stats import QualityPressure
+from gridplayer.models.playback_stats import (
+    TRANSPORTS,
+    VIDEO_CODECS,
+    QualityPressure,
+    safe_format_id,
+)
 from gridplayer.models.resolver_patterns import (
     ResolverPattern,
     ResolverPatterns,
@@ -38,8 +45,10 @@ from gridplayer.models.stream import (
 )
 from gridplayer.params.static import MAX_RELOAD_MIN, URLResolver
 from gridplayer.settings import Settings
+from gridplayer.utils.list_errors import ReadErrorKind
 from gridplayer.utils.qt import translate
 from gridplayer.utils.video_errors import ProxyFailure, proxy_error
+from gridplayer.version import __version__
 from gridplayer.vlc_player.static import MediaInput, StreamAudio
 from gridplayer.widgets.video_block_guards import (
     VideoBlockPart,
@@ -55,6 +64,7 @@ MAX_QUALITY_ADAPT_DELAY_S = 3600
 # what a live manifest's picture is picked for in a pane not shown yet
 HIDDEN_PANE_HEIGHT_PX = 720
 _LOOKUPS = count(1)
+_TILES = count(1)
 
 
 class StreamControl(VideoBlockPart):
@@ -67,9 +77,12 @@ class StreamControl(VideoBlockPart):
         self._loaded_at = 0.0
         self._last_sample = None
         self.fallback = ""
+        self.tile_number = next(_TILES)
         self.lookup_number = 0
         self._alternate_quality = None
         self._startup_limit = 0
+        self.failed_track = ""
+        self.failed_status = None
         self.refused_track = ""
         self.refused_height = None
         self.renewal_result = ""
@@ -162,6 +175,8 @@ class StreamControl(VideoBlockPart):
         self.lookup_number = next(_LOOKUPS)
         self._alternate_quality = None
         self._startup_limit = 0
+        self.failed_track = ""
+        self.failed_status = None
         self.refused_track = ""
         self.refused_height = None
         self.renewal_result = ""
@@ -194,6 +209,14 @@ class StreamControl(VideoBlockPart):
     def note_picture(self):
         if self._opening_at is not None and self.first_frame_ms is None:
             self.first_frame_ms = round((time.monotonic() - self._opening_at) * 1000)
+            if self._block.youtube_id and self.refused_track:
+                self._block._log.warning(
+                    "YouTube first picture after fallback lookup=%d tile=%d height=%s elapsed_ms=%d",
+                    self.lookup_number,
+                    self.tile_number,
+                    Streams.height_of(self._quality_playing),
+                    self.first_frame_ms,
+                )
 
     def browser_resolved(self, video):
         self.browser_source = video.browser_source
@@ -251,15 +274,9 @@ class StreamControl(VideoBlockPart):
             or self.transport not in {"http", "http_hls"}
         ):
             return False
-        failure = self.proxy_failure()
         if self._startup_limit:
-            if failure is not None and failure.status == 403:
-                block._log.warning(
-                    "YouTube lower fallback HTTP 403 lookup=%d height=%s",
-                    self.lookup_number,
-                    self.ladder.height_of(self._quality_playing),
-                )
             return False
+        failure = self.proxy_failure()
         if failure is None or failure.status != 403:
             return False
 
@@ -280,10 +297,11 @@ class StreamControl(VideoBlockPart):
             self.refused_format = current.format_id
         wanted = block.video_params.stream_quality
         block._log.warning(
-            "YouTube HTTP 403 lookup=%d track=%s height=%s",
+            "YouTube HTTP 403 lookup=%d track=%s height=%s %s",
             self.lookup_number,
             self.refused_track,
             self.refused_height,
+            self._youtube_details(),
         )
         if (
             sound is not None
@@ -324,13 +342,67 @@ class StreamControl(VideoBlockPart):
         block.status.last_error = None
         self.load_quality(wanted)
         block._log.warning(
-            "YouTube lookup=%d trying %s height=%s (%s)",
+            "YouTube lookup=%d trying %s height=%s (%s) %s",
             self.lookup_number,
             "alternate encoding" if alternate else "lower quality",
             ladder.height_of(self._quality_playing),
             self.renewal_result,
+            self._youtube_details(),
         )
         return True
+
+    def _youtube_details(self):
+        """Summarize one load without copying page, format labels or HTTP data."""
+        block = self._block
+        selected = (
+            block.streams[self._quality_playing]
+            if self._quality_playing in block.streams
+            else None
+        )
+        codec = selected.video_codec if selected else None
+        itag = safe_format_id(selected.format_id) if selected else None
+        mode = block.video_params.stream_quality
+        retry = block.recovery.retries
+        version = getattr(sys.modules.get("yt_dlp.version"), "__version__", "")
+        return (
+            f"tile={self.tile_number} retry={retry if type(retry) is int else 0} "
+            f"mode={mode if mode in (STREAM_QUALITY_AUTO, STREAM_QUALITY_BEST) else 'manual'} "
+            f"format={itag or 'unknown'} codec={codec if codec in VIDEO_CODECS else 'unknown'} "
+            f"transport={self.transport if self.transport in TRANSPORTS else 'unknown'} "
+            f"separate_audio={self._sound_url is not None} "
+            f"app={__version__} yt_dlp={version if re.fullmatch(r'[0-9.]{1,32}', version) else 'unknown'}"
+        )
+
+    def note_youtube_failure(self):
+        """Snapshot the final response before cleanup releases the proxy URLs."""
+        if not self._block.youtube_id or not self.transport:
+            return
+        failure = self.proxy_failure()
+        kind = "no_proxy_error"
+        self.failed_status = None
+        self.failed_track = ""
+        if failure is not None:
+            self.failed_track = "audio" if failure is self.sound_failure() else "video"
+            self.failed_status = (
+                failure.status if isinstance(failure.status, int) else None
+            )
+            kind = "http" if self.failed_status else "other"
+            if isinstance(failure.kind, ReadErrorKind):
+                kind = failure.kind.name.lower()
+            elif failure.media_format:
+                kind = "incompatible_segment"
+        self._block._log.warning(
+            "YouTube playback failed lookup=%d height=%s track=%s status=%s "
+            "kind=%s first_frame_ms=%s load_ms=%d %s",
+            self.lookup_number,
+            Streams.height_of(self._quality_playing),
+            self.failed_track or "unknown",
+            self.failed_status or "unavailable",
+            kind,
+            self.first_frame_ms if self.first_frame_ms is not None else "none",
+            round((time.monotonic() - self._loaded_at) * 1000),
+            self._youtube_details(),
+        )
 
     def try_next_feed(self):
         """Move forward only through the original, bounded Auto choices."""
@@ -756,9 +828,16 @@ class StreamControl(VideoBlockPart):
         else:
             quality, stream = ladder.by_quality(wanted_quality)
             if wanted_quality == STREAM_QUALITY_BEST and self._startup_limit:
-                quality, stream = ladder.fit_to_height(
-                    self._startup_limit, self._startup_limit
-                )
+                # Best uses the last (highest ranked) format at this height.
+                # Auto's pane fitting takes the first, cheapest match instead.
+                for name, candidate in reversed(ladder.video_streams.items()):
+                    if ladder.height_of(name) == self._startup_limit:
+                        quality, stream = name, candidate
+                        break
+                else:
+                    quality, stream = ladder.fit_to_height(
+                        self._startup_limit, self._startup_limit
+                    )
 
         if self._alternate_quality in ladder and wanted_quality in {
             STREAM_QUALITY_BEST,

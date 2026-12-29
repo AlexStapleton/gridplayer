@@ -708,3 +708,74 @@ def test_interactive_retry_is_one_time_and_page_scoped(mocker):
     stream.retry_with(URLResolver.BROWSER, True)
     stream.begin_resolution("https://other.example/")
     assert not stream.interactive
+
+
+def test_best_downgrade_keeps_resolver_ranking_at_next_height(mocker):
+    block = _refused(mocker)
+    block.streams["1080p [preferred]"] = Stream("better", "http", video_codec="vp09")
+    block.streams["720p [other]"] = Stream("smaller", "http")
+    assert block.stream.try_startup_alternative()
+    assert block.stream.quality_playing == "1080p [preferred]"
+    assert block.video_params.stream_quality == STREAM_QUALITY_BEST
+
+
+def test_youtube_failure_log_correlates_fallback_and_audio_without_secrets(
+    mocker, caplog
+):
+    from gridplayer.utils.video_errors import ProxyFailure
+
+    block = _refused(mocker)
+    stream = block.stream
+    block.recovery.retries = 2
+    stream.lookup_number = 83
+    block.streams["1440p"] = Stream(
+        "private", "http", format_id="271", video_codec="vp09"
+    )
+    block.streams["1080p"] = Stream(
+        "private", "http", format_id="137", video_codec="avc1"
+    )
+    assert stream.try_startup_alternative()
+    stream._opening_at = stream._loaded_at
+    stream.note_picture()
+    stream.note_picture()
+    failure = ProxyFailure(
+        "https://private/?token=secret", status=404, reason="private"
+    )
+    stream._proxied_urls = ("video", "sound")
+    stream._sound_url = "sound"
+    block._ctx.commands.stream_failure.side_effect = lambda url: (
+        failure if url == "sound" else None
+    )
+    stream.note_youtube_failure()
+    assert "format=271 codec=vp09" in caplog.text
+    assert "format=137 codec=avc1" in caplog.text
+    assert f"tile={stream.tile_number} retry=2 mode=best" in caplog.text
+    assert "lookup=83 height=1080 track=audio status=404" in caplog.text
+    assert caplog.text.count("first picture after fallback") == 1
+    assert "private" not in caplog.text
+    assert "secret" not in caplog.text
+    assert stream.failed_track == "audio"
+    assert stream.failed_status == 404
+    stream.begin_resolution("https://example.com/watch")
+    assert not stream.failed_track
+    assert stream.failed_status is None
+
+
+def test_youtube_failure_log_filters_untrusted_fields(mocker, caplog):
+    from gridplayer.utils.list_errors import ReadErrorKind
+    from gridplayer.utils.video_errors import ProxyFailure
+
+    block = _refused(mocker, quality="1440p [secret]")
+    stream = block.stream
+    stream.transport = "secret"
+    block.streams["1440p"] = Stream(
+        "secret", "http", format_id="secret", video_codec="secret"
+    )
+    failure = ProxyFailure("secret", kind=ReadErrorKind.TIMEOUT, error="secret")
+    block._ctx.commands.stream_failure.side_effect = lambda url: (
+        failure if url == "video" else None
+    )
+    stream.note_youtube_failure()
+    assert "kind=timeout" in caplog.text
+    assert "mode=manual format=unknown codec=unknown transport=unknown" in caplog.text
+    assert "secret" not in caplog.text

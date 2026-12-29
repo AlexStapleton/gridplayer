@@ -1,5 +1,11 @@
 # Roadmap
 
+## 0.11.2 YouTube recovery and diagnostics
+
+- [x] Fix [Best selection after a YouTube refusal](plans/YOUTUBE_1440P.md#windows-0111-follow-up) and preserve the final track and HTTP status through cleanup. Verify with multiple 1080p formats and a playing 1440p neighbor.
+- [x] [Trace YouTube failures at the default log level](plans/YOUTUBE_1440P.md#reading-the-youtube-failure-log), including renewal, fallback format, first picture and final track status.
+- [ ] Identify the cause of the original Windows 1440p refusal and verify the 1080p fallback against the reported source.
+
 ## 0.11.1 browser discovery and diagnostics
 
 - [x] Add [one-time interactive Playwright retry](plans/BROWSER_STREAMS.md#click-to-play-investigation) and [YouTube fallback logging](plans/YOUTUBE_1440P.md#windows-0110-follow-up).

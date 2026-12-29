@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
 )
 
+from gridplayer.models.playback_stats import TRANSPORTS, VIDEO_CODECS, safe_format_id
 from gridplayer.utils.qt import translate
 
 
@@ -22,21 +23,9 @@ def safe_fields(values):
     """Only app-defined tokens and numeric counters may leave the dialog."""
     from gridplayer.utils.stream_proxy.segment import KNOWN_TYPES
 
-    codecs = {
-        "av01",
-        "av1",
-        "vp09",
-        "vp9",
-        "avc1",
-        "h264",
-        "hev1",
-        "hvc1",
-        "hevc",
-        "vp8",
-    }
     tokens = {
-        "selected_codec": codecs,
-        "refused_codec": codecs,
+        "selected_codec": VIDEO_CODECS,
+        "refused_codec": VIDEO_CODECS,
         "renewal_result": {"Refreshed formats", "Original formats"},
         "player": {"MPV", "VLC"},
         "decoder": {
@@ -53,15 +42,7 @@ def safe_fields(values):
             "vdpau",
             "videotoolbox",
         },
-        "transport": {
-            "hls",
-            "hls_proxy",
-            "http",
-            "http_hls",
-            "direct",
-            "dash",
-            "dash_live",
-        },
+        "transport": TRANSPORTS,
         "response": KNOWN_TYPES | {"Other"},
         "format": {
             "MP4",
@@ -90,6 +71,7 @@ def safe_fields(values):
             "Opened",
         },
         "refused_track": {"audio", "video"},
+        "failed_track": {"audio", "video"},
         "fallback": {
             "Same resolution after HTTP 403",
             "Lower quality after HTTP 403",
@@ -116,19 +98,16 @@ def safe_fields(values):
         if isinstance(values.get(key), str) and values[key] in allowed
     }
     for key in ("selected_format", "refused_format"):
-        value = values.get(key)
-        if (
-            isinstance(value, str)
-            and value.isascii()
-            and value.isdecimal()
-            and len(value) <= 5
-        ):
+        value = safe_format_id(values.get(key))
+        if value:
             result[key] = value
     for key in (
         "lookup_number",
+        "tile_number",
         "rule",
         "candidates",
         "refused_status",
+        "failed_status",
         "refused_height",
         "selected_height",
         "first_frame_ms",
@@ -272,6 +251,9 @@ class PlaybackDialog(QDialog):
         if block.youtube_id and stream.transport:
             values.update(
                 lookup_number=stream.lookup_number,
+                tile_number=stream.tile_number,
+                failed_track=stream.failed_track,
+                failed_status=stream.failed_status,
                 refused_codec=stream.refused_codec,
                 refused_format=stream.refused_format,
                 renewal_result=stream.renewal_result,

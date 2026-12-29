@@ -2,6 +2,44 @@
 
 from dataclasses import dataclass
 
+VIDEO_CODECS = frozenset(
+    {
+        "av01",
+        "av1",
+        "vp09",
+        "vp9",
+        "avc1",
+        "h264",
+        "hev1",
+        "hvc1",
+        "hevc",
+        "vp8",
+    }
+)
+TRANSPORTS = frozenset(
+    {
+        "hls",
+        "hls_proxy",
+        "http",
+        "http_hls",
+        "direct",
+        "dash",
+        "dash_live",
+    }
+)
+
+
+def safe_format_id(value):
+    """Only numeric YouTube itags may enter reports or diagnostic logs."""
+    if (
+        isinstance(value, str)
+        and 0 < len(value) <= 5
+        and value.isascii()
+        and value.isdecimal()
+    ):
+        return value
+    return None
+
 
 @dataclass(frozen=True)
 class PlaybackStats:
