@@ -118,10 +118,10 @@ jobs:
 
           Choose **Settings → Advanced → Performance** for quality profiles. Custom preserves existing settings. Automatic selects a starting profile for UHD 620 or RTX 5070 Ti. Open **Performance** from the player menu for live diagnostics and JSON export. Start with an empty grid to benchmark a local clip.
 
-          **Click-to-play pages** — Choose **Retry With → Playwright (click Play in browser)** on a tile. Press Play in the temporary Edge window. Discovery can wait up to 45 seconds. Normal retries stay hidden. Use this only for trusted pages you have permission to play.
+          **YouTube recovery** — If a video request returns HTTP 403 and Best falls back to a lower resolution, GridPlayer now chooses the highest-ranked format at that resolution. Manual quality selections and retry limits are unchanged.
 
-          **Discovery** — GridPlayer waits longer for delayed embedded players after a preview. Playback Statistics now distinguishes page refusals, browser launch failures and frames without detected media.
+          **Diagnostics** — The default Warning log records renewal attempts, fallback format, first picture after fallback and final track errors. Playback Statistics keeps the initial refusal separate from the final failure.
 
-          **YouTube** — The log now records which fallback GridPlayer attempts after a video request returns HTTP 403. The original 1440p refusal remains unresolved. [Playback test plan](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/YOUTUBE_1440P.md)
+          **Testing** — The original 1440p refusal remains unresolved. Try the same video with Best and then 1080p. If playback fails, copy the Playback Statistics report and the relevant YouTube lines from gridplayer.log. [Diagnostic guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/YOUTUBE_1440P.md#reading-the-youtube-failure-log)
 
           [Benchmark instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/BROWSER_STREAMS.md#run-the-portable-benchmark)"
