@@ -1,3 +1,7 @@
+**AlexStapleton fork** · [Roadmap](docs/ROADMAP.md) · [Browser stream test tracker](docs/plans/BROWSER_STREAMS.md)
+
+This branch uses upstream playback. Optional browser discovery is planned. The project links below refer to upstream.
+
 ![GridPlayer](https://raw.githubusercontent.com/vzhd1701/gridplayer/master/resources/public/logo.svg)
 
 [![PyPI version](https://img.shields.io/pypi/v/gridplayer)](https://pypi.python.org/pypi/gridplayer)

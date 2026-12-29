@@ -1,4 +1,27 @@
-# Roadmap
+# GridPlayer fork roadmap
+
+Our priority is opening authorized live event pages in native GridPlayer tiles. The first
+two compatibility targets are [streameastos.live](https://streameastos.live/) and
+[streameastol.cx](https://streameastol.cx/). Neither has passed an end-to-end test yet.
+
+**[Playwright and Streamlink plan and test tracker](plans/BROWSER_STREAMS.md)** ·
+[Upstream comparison](plans/UPSTREAM_REVIEW.md) ·
+[Archived 0.11.5 source](https://github.com/AlexStapleton/gridplayer/tree/legacy/0.11.5)
+
+| Phase | Deliverable | Status |
+| --- | --- | --- |
+| 1 | Upstream playback, portable Windows package and recovery regression tests | Baseline integrated. Live Windows retest pending |
+| 2 | Streamlink routing tests, sample event pages and optional browser discovery | Offline URL matching checked. Implementation next |
+| 3 | Interactive nested players, feed selection and validation | Planned |
+| 4 | Session handling, cleanup and live recovery | Planned |
+| 5 | Windows hardware checks, resource budgets and release testing | Planned |
+
+Keep YouTube on upstream's exclusive yt-dlp route. The 0.11.5 browser resolver, custom
+proxy retries and performance profiles are archived. The baseline package does not
+offer those features. Record results and the next unresolved issue in the tracker
+after each change. A release requires an explicit publication decision.
+
+# Upstream ideas
 
 Ideas kept for later. Nothing here is planned yet or promised. Each one says where it came from. What's built but not
 yet tried on some hardware is in `NEEDS_TESTING.md`.
