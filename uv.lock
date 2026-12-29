@@ -673,7 +673,7 @@ wheels = [
 
 [[package]]
 name = "gridplayer"
-version = "0.11.2"
+version = "0.11.3"
 source = { editable = "." }
 dependencies = [
     { name = "jeepney", marker = "sys_platform == 'linux'" },
