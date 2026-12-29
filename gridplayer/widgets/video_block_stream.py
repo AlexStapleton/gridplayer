@@ -226,11 +226,11 @@ class StreamControl(VideoBlockPart):
         if not self.auto_feed:
             self._alternates = video.browser_alternates
 
-    def _same_height_encoding(self, ladder, current):
+    def _same_height_encoding(self, ladder, current, height):
         candidates = []
         for name, stream in ladder.video_streams.items():
             if (
-                ladder.height_of(name) != self.refused_height
+                ladder.height_of(name) != height
                 or stream.protocol not in {"http", "http_hls"}
                 or stream.url == current.url
                 or stream.language != current.language
@@ -274,7 +274,7 @@ class StreamControl(VideoBlockPart):
             or self.transport not in {"http", "http_hls"}
         ):
             return False
-        if self._startup_limit:
+        if self._startup_limit and self._alternate_quality:
             return False
         failure = self.proxy_failure()
         if failure is None or failure.status != 403:
@@ -289,23 +289,27 @@ class StreamControl(VideoBlockPart):
             return False
         if sound is not None and sound.status != 403:
             return False
-        self.refused_track = "audio" if sound is not None else "video"
-        self.refused_height = ladder.height_of(self._quality_playing)
+        track = "audio" if sound is not None else "video"
+        height = ladder.height_of(self._quality_playing)
         current = ladder[self._quality_playing]
-        if sound is None:
-            self.refused_codec = current.video_codec
-            self.refused_format = current.format_id
+        # Keep the original failure in the report across player restarts.
+        if not self.refused_track:
+            self.refused_track = track
+            self.refused_height = height
+            if sound is None:
+                self.refused_codec = current.video_codec
+                self.refused_format = current.format_id
         wanted = block.video_params.stream_quality
         block._log.warning(
             "YouTube HTTP 403 lookup=%d track=%s height=%s %s",
             self.lookup_number,
-            self.refused_track,
-            self.refused_height,
+            track,
+            height,
             self._youtube_details(),
         )
         if (
             sound is not None
-            or not self.refused_height
+            or not height
             or wanted not in {STREAM_QUALITY_AUTO, STREAM_QUALITY_BEST}
         ):
             return False
@@ -317,14 +321,19 @@ class StreamControl(VideoBlockPart):
             self.renewal_result = "Original formats"
         alternate = None
         if not self._alternate_quality:
-            alternate = self._same_height_encoding(ladder, current)
+            alternate = self._same_height_encoding(ladder, current, height)
         if alternate:
             self._alternate_quality = alternate
             self.note_fallback("Same resolution after HTTP 403")
-        else:
-            lower = max(
-                (h for h in ladder.heights if h < self.refused_height), default=0
+        elif self._startup_limit:
+            block._log.warning(
+                "YouTube lookup=%d no alternate encoding at height=%d",
+                self.lookup_number,
+                height,
             )
+            return False
+        else:
+            lower = max((h for h in ladder.heights if h < height), default=0)
             if not lower:
                 block._log.warning(
                     "YouTube lookup=%d no lower video height (%s)",
@@ -1056,7 +1065,9 @@ class StreamControl(VideoBlockPart):
         if quality == self._quality_playing:
             return
         if self._alternate_quality:
-            if self.ladder.height_of(quality) == self.refused_height:
+            if self.ladder.height_of(quality) == self.ladder.height_of(
+                self._alternate_quality
+            ):
                 return
             self._alternate_quality = None
 

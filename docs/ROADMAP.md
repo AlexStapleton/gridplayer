@@ -1,5 +1,10 @@
 # Roadmap
 
+## 0.11.3 YouTube recovery
+
+- [x] Reproduce [consecutive video refusals at 1440p and 1080p](plans/YOUTUBE_1440P.md#windows-0112-follow-up) and try one other encoding at the lower resolution. Verify playback, seeks and a second tile locally.
+- [ ] Check alternate format availability and first picture on the reported Windows video.
+
 ## 0.11.2 YouTube recovery and diagnostics
 
 - [x] Fix [Best selection after a YouTube refusal](plans/YOUTUBE_1440P.md#windows-0111-follow-up) and preserve the final track and HTTP status through cleanup. Verify with multiple 1080p formats and a playing 1440p neighbor.

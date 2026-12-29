@@ -68,6 +68,14 @@ In 0.11.2, leave logging at Warning. Reproduce once with Best and once with 1080
 
 The local MPV tests distinguished a 1080p video 403 before first picture from an audio 404 after first picture. A separate successful test recorded a 1440p VP9 refusal, a switch to 1080p H.264 and a first picture. These controlled results do not identify the cause of the Windows refusal.
 
+## Windows 0.11.2 follow-up
+
+The initial Best attempt and all three automatic retries failed before the first picture. The video server returned HTTP 403 for 1440p format 400 even after renewal, then refused 1080p format 399. Both are AV1. The log identifies video as the failing track but cannot establish why the server rejected those requests or which other formats it would accept.
+
+GridPlayer stopped after the first lower format failed. Best and Auto now try one compatible alternative encoding at the lower height when available, using the existing format list. The one-step resolution limit, explicit quality choices and whole-tile retry count stay unchanged.
+
+The local `av1` MPV scenario reproduced the failure before the change. It uses synthetic metadata for refused formats 400 and 399. With the change, format 137 played at 1080p with separate audio, both seeks worked and the neighboring 1440p tile continued. The affected tile needed one lookup and one renewal. On Windows, check whether the reported video offers another encoding and whether it reaches first picture. The original 1440p refusal remains open.
+
 ## Test matrix
 
 | Test | Required evidence |
@@ -98,6 +106,7 @@ Run the [dual-stream scenario](../../tests/real_app/dual_1440p.py) from the repo
 GP_TEST_1440P=clean uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-clean
 GP_TEST_1440P=renew uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-renew
 GP_TEST_1440P=alternate uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-alternate
+GP_TEST_1440P=av1 uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-av1
 GP_TEST_1440P=downgrade uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-downgrade
 GP_TEST_1440P=retries uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-retries
 GP_TEST_1440P=cancel uv run python -m tests.real_app.run tests/real_app/dual_1440p.py --out build/dual-cancel

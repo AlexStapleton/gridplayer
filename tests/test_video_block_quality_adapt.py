@@ -779,3 +779,37 @@ def test_youtube_failure_log_filters_untrusted_fields(mocker, caplog):
     assert "kind=timeout" in caplog.text
     assert "mode=manual format=unknown codec=unknown transport=unknown" in caplog.text
     assert "secret" not in caplog.text
+
+
+@pytest.mark.parametrize("quality", [STREAM_QUALITY_BEST, STREAM_QUALITY_AUTO])
+def test_lower_403_tries_one_other_codec_at_that_height(mocker, quality):
+    from gridplayer.utils.video_errors import ProxyFailure
+
+    block = _refused(mocker, quality)
+    stream = block.stream
+    block.streams["1440p"] = Stream("high", "http", format_id="400", video_codec="av01")
+    low = Stream("low", "http", format_id="399", video_codec="av01")
+    alt = Stream("other", "http", format_id="137", video_codec="avc1")
+    refreshed = Streams(
+        {
+            "1080p [avc1]": alt,
+            "1080p [av01]": low,
+            "1440p": block.streams["1440p"],
+            "720p": Stream("small", "http"),
+        }
+    )
+    block._ctx.commands.renewed_streams.return_value = refreshed
+    block._ctx.commands.add_stream.return_value = "video"
+    block._ctx.commands.stream_failure.side_effect = lambda url: (
+        ProxyFailure(url, status=403) if url == "video" else None
+    )
+    assert stream.try_startup_alternative()
+    assert stream.quality_playing == "1080p [av01]"
+    assert stream.try_startup_alternative()
+    stream._adapt()
+    assert stream.quality_playing == "1080p [avc1]"
+    assert stream.refused_height == 1440
+    assert stream.refused_format == "400"
+    assert not stream.try_startup_alternative()
+    assert block.reset.call_count == 2
+    assert block.video_params.stream_quality == quality
