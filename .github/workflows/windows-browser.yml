@@ -118,10 +118,10 @@ jobs:
 
           Choose **Settings → Advanced → Performance** for quality profiles. Custom preserves existing settings. Automatic selects a starting profile for UHD 620 or RTX 5070 Ti. Open **Performance** from the player menu for live diagnostics and JSON export. Start with an empty grid to benchmark a local clip.
 
-          **YouTube recovery** — Best and Auto try different video formats across retries. If YouTube rejects separate audio during startup, the affected tile can try a different track in the same language while keeping the selected video format.
+          **YouTube playback** — Separate YouTube lookups now use isolated sessions so cookies received during one playback cannot carry over to another. Intermittent HTTP 403 errors remain under investigation.
 
-          **Discovery and diagnostics** — Browser discovery and yt-dlp filter identifiable ad media. This cannot remove ads embedded in a video. The Warning log records alternate format counts and audio replacements.
+          **Diagnostics** — Open **Settings → Streaming → yt-dlp**, paste the affected video URL and click **Test a YouTube link**. The checkup compares 64 KiB samples directly and through the playback proxy for available 1440p, 1080p, 720p and audio formats.
 
-          **Testing** — Open two YouTube videos with Best or Auto. Check sound on each tile and seek in one while the other plays. Playback may still fail if YouTube refuses all available formats. If playback fails, copy the Playback Statistics report and the relevant YouTube lines from gridplayer.log. [Diagnostic guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/YOUTUBE_1440P.md#reading-the-youtube-failure-log)
+          **Testing** — Use **Copy report**, then clear the URL field and repeat for Big Buck Bunny. Review reports for personal information before sharing. [Diagnostic guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/YOUTUBE_1440P.md#matched-requests-and-session-isolation)
 
           [Benchmark instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/BROWSER_STREAMS.md#run-the-portable-benchmark)"
