@@ -118,10 +118,10 @@ jobs:
 
           Choose **Settings → Advanced → Performance** for quality profiles. Custom preserves existing settings. Automatic selects a starting profile for UHD 620 or RTX 5070 Ti. Open **Performance** from the player menu for live diagnostics and JSON export. Start with an empty grid to benchmark a local clip.
 
-          **YouTube recovery** — If YouTube refuses both the original video and the lower resolution with HTTP 403, Best and Auto now try one other encoding at the lower resolution when available. Manual selections and whole-tile retry limits are unchanged.
+          **YouTube recovery** — Best and Auto try different video formats across retries. If YouTube rejects separate audio during startup, the affected tile can try a different track in the same language while keeping the selected video format.
 
-          **Diagnostics** — The default Warning log records renewal attempts, fallback format, first picture after fallback and final track errors. Playback Statistics keeps the initial refusal separate from the final failure.
+          **Discovery and diagnostics** — Browser discovery and yt-dlp filter identifiable ad media. This cannot remove ads embedded in a video. The Warning log records alternate format counts and audio replacements.
 
-          **Testing** — The original 1440p refusal remains unresolved. Use Best or Auto to test recovery. The original video may still fail if YouTube refuses all available formats. If playback fails, copy the Playback Statistics report and the relevant YouTube lines from gridplayer.log. [Diagnostic guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/YOUTUBE_1440P.md#reading-the-youtube-failure-log)
+          **Testing** — Open two YouTube videos with Best or Auto. Check sound on each tile and seek in one while the other plays. Playback may still fail if YouTube refuses all available formats. If playback fails, copy the Playback Statistics report and the relevant YouTube lines from gridplayer.log. [Diagnostic guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/YOUTUBE_1440P.md#reading-the-youtube-failure-log)
 
           [Benchmark instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/plans/BROWSER_STREAMS.md#run-the-portable-benchmark)"
