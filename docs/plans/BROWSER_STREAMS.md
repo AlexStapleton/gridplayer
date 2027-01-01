@@ -13,19 +13,28 @@
 2. Paste an authorized **event URL**. After normal resolution fails, choose
    **Try in browser**. Press Play in the new window within 60 seconds. Use Stop
    in the tile to cancel. A successful handoff closes the window automatically.
-3. For automatic passive discovery on a trusted host, open Settings → Link
+3. If multiple requests match, a separate GridPlayer tab offers **Auto**, a
+   numbered list by type and hostname, and **Cancel**. Auto tries up to three
+   candidates. Choosing a number tries only that request. Two entries on the same
+   host may be variants of one stream. No signed paths are shown.
+4. For automatic passive discovery on a trusted host, open Settings → Link
    Resolution → Resolver priority patterns. Add its exact hostname as a host
    pattern and select **Playwright fallback**. This tries a 12-second headless
    session on unsupported pages. A visible retry remains available for clicks.
-4. Enable debug logging to see candidate kinds, response status, elapsed time and
+5. Enable debug logging to see candidate kinds, response status, elapsed time and
    the selected handoff. Review logs before sharing because other resolvers and
    native players may record URLs.
 
 Only one discovery runs at once. Up to three candidates are tried, manifests
 first. HLS goes to Streamlink, DASH to yt-dlp and direct MP4/WebM to Direct.
-The session closes before native playback. Login state, cookies and custom
-headers are not transferred. Session-bound streams may fail. A preview may
-win over the desired feed. Neither site has been verified live.
+The browser closes before native playback. Browser HLS uses the same user agent
+in Chromium, Streamlink and the proxy. Browser cookies, login state and custom
+headers are not exported. Session-bound streams can still fail.
+
+Interactive mode follows a click or Enter/Space in the player and its child
+frames. A playing video can reuse a preloaded URL observed in that same frame.
+A blob player with no fresh requests can offer previously seen manifests.
+Headless discovery can still select a preview. Neither site is verified live.
 
 ## Goal and evidence
 
@@ -44,6 +53,15 @@ and a synthetic /watch/example path. This checks installed URL patterns only.
 Redirects, live site structure, rights, geography and event availability remain unverified.
 Use authorized sources only. Stop at access restrictions or protected media and report
 the limitation. Keep credentials, signed links and cookies out of tickets and fixtures.
+
+## Upstream checkpoint
+
+[42 commits reviewed](https://github.com/vzhd1701/gridplayer/compare/ab1435d6...9e3ca89c)
+through 9e3ca89c. Playback recovery and shutdown changed. No YouTube-specific
+change identified. Integrated locally. Resolved the sole conflict in
+`gridplayer/widgets/video_block_opening.py`. Both routes now reset a closed
+resolver before dispatch. Open and closed retry tests pass. Test Stop → retry, rapid retries and
+closing during discovery before running the Windows comparison.
 
 ## Phase 1 · Preserve the playback baseline
 
@@ -86,9 +104,14 @@ No browser runs on a supported URL or after cancellation. Test once with Playwri
 
 ## Phase 3 · Interactive playback and source selection
 
-- [ ] Provide a visible isolated browser context for user clicks, nested frames
-  and server selection. Allow a timed wait, Cancel and a retry. Ignore unrelated
-  popups, downloads and background media. Do not automate ad or consent clicks.
+- [x] Track the latest click or keyboard activation in an isolated visible player.
+  Ignore earlier requests even if responses arrive late, and exclude sibling frames.
+- [x] Check up to 512 KiB per browser HLS candidate using Streamlink's HTTP session
+  and parser. Require a variant or segment. Skip HTML and empty playlists.
+- [x] Offer a numbered choice of network sources in an isolated tab. Test Auto,
+  manual selection between two valid HLS URLs on one host, cancellation and preloaded MP4 playback.
+- [ ] Test preloaded blob players and distinguish variants from unrelated feeds.
+  Do not automate ad or consent clicks.
 - [ ] Validate content using response type and bounded data reads. Check HLS
   master and variant playlists, DASH representations, playable segments and
   direct media. Reject HTML, empty manifests and non-playable blob identifiers.
@@ -104,6 +127,9 @@ No browser runs on a supported URL or after cancellation. Test once with Playwri
 for each target independently. Do not mark a site supported from fixture results alone.
 
 ## Phase 4 · Keep live playback stable
+
+- [x] Preserve the browser user agent through HLS validation and proxy setup.
+  Use the configured network user agent if set.
 
 - [ ] Transfer only required, origin-scoped headers and cookies in memory. Check
   redirect boundaries. Redact logs and never persist signed media URLs in playlists.
@@ -140,3 +166,19 @@ Append a row for each trial. Use a sanitized host and event type, never private 
 | --- | --- | --- | --- | --- |
 | ab1435d6 | Both target hosts, offline matching | Streamlink 8.6.3 without redirect | No built-in match for tested paths | Implement local schedule and nested event fixture |
 | Prototype | Nested loopback event | Real Chromium, delayed manifest and Streamlink | HLS resolved | Test native playback and a live event |
+| Local phase 3 | Nested Chromium player with preview and invalid playlist | User gesture simulated in embedded frame | Valid HLS selected | Test preloaded feeds and same-frame alternatives |
+| Local phase 3 | Headless loopback HLS through GridPlayer proxy on Linux | Browser closed before playback | MPV and VLC decoded picture and sound | Repeat with Windows Edge and authorized live events |
+| Local upstream integration | Open and closed resolvers | Manual retry followed by regular reload | Both routes passed | Test Windows Stop and retry |
+| Local phase 3 | Chromium interactive fixture | Auto, manual choice of second or third request, cancel and preloaded MP4 | Passed | Group variants and add resolution labels |
+| Local phase 4 | User-agent-bound loopback HLS | Streamlink validation and proxy session options | Passed | Test redirect and cookie isolation before handling browser credentials |
+
+### Local integration checks through 9e3ca89c
+
+- Linux offscreen pytest with four workers yielded 12,861 passed, 82 skipped
+  and one failure in the chapter hover label ellipsis test. The default cloud
+  font (OpenAI Sans) fits the whole title. The same test failed on pristine
+  upstream. All 22 chapter tests passed on both trees with DejaVu Sans.
+- With GP_TEST_BROWSER=1 all 30 discovery tests passed. The separate loopback
+  smoke test decoded video and audio through MPV and VLC after Chromium exited.
+- Ruff lint and format, ty, both import contracts and the lock check passed.
+  Windows packaging and real event playback remain unverified.

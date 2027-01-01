@@ -389,3 +389,53 @@ def test_retry_can_reuse_a_temporarily_refused_renewal(upstream, proxy, mocker):
     assert retry.content == b"media"
     resolve.assert_called_once()
     assert upstream.requested == ["/first", "/renewed", "/retry", "/renewed"]
+
+
+@pytest.mark.parametrize("recovering", [("a",), ("b",), ("a", "b", "c")])
+def test_three_tiles_share_a_service_but_renew_by_page(upstream, proxy, recovering):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    pages = ("a", "b", "c")
+    resolved = []
+
+    def stream(page, attempt):
+        return Stream(
+            url=url_of(upstream, f"/{page}/{attempt}"),
+            protocol="http",
+            session=SESSION,
+            origin=StreamOrigin(f"{PAGE_URL}/{page}", "1080p"),
+        )
+
+    def resolve_source(url, headers=None):
+        page = url.rsplit("/", 1)[1]
+        resolved.append(page)
+        return ResolvedVideo(page, False, Streams({"1080p": stream(page, "renewed")}))
+
+    server = proxy(resolve_source)
+    upstream.replies = {
+        f"/{page}/{attempt}": (403, b"refused")
+        for page in pages
+        for attempt in ("first", "retry", "renewed")
+    }
+    ready = Barrier(len(pages), timeout=5)
+
+    def fetch(page, attempt):
+        link = server.add_stream(stream(page, attempt))
+        ready.wait()
+        response = requests.get(link, timeout=10)
+        return response.status_code, response.content
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        first = list(pool.map(lambda page: fetch(page, "first"), pages))
+        assert [status for status, _ in first] == [403, 403, 403]
+        for page in recovering:
+            upstream.replies[f"/{page}/renewed"] = (200, page.encode())
+        retries = list(pool.map(lambda page: fetch(page, "retry"), pages))
+
+    assert sorted(resolved) == sorted(pages)
+    for page, (status, body) in zip(pages, retries, strict=True):
+        if page in recovering:
+            assert (status, body) == (200, page.encode())
+        else:
+            assert status == 403

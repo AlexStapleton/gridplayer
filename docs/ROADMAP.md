@@ -10,10 +10,10 @@ two compatibility targets are [streameastos.live](https://streameastos.live/) an
 
 | Phase | Deliverable | Status |
 | --- | --- | --- |
-| 1 | Upstream playback, portable Windows package and recovery regression tests | Baseline integrated. Live Windows retest pending |
+| 1 | Upstream playback, portable Windows package and recovery regression tests | Upstream through 9e3ca89c integrated locally. Windows retest pending |
 | 2 | Streamlink routing tests, sample event pages and optional browser discovery | Prototype ready for live testing. Nested HLS fixture passed |
-| 3 | Interactive nested players, feed selection and validation | Planned |
-| 4 | Session handling, cleanup and live recovery | Planned |
+| 3 | Interactive nested players, feed selection and validation | Chromium tests passed for click tracking, preloaded video and manual stream selection. Variant grouping pending |
+| 4 | Session handling, cleanup and live recovery | Browser user agent carried into HLS. Cookie isolation and renewal pending |
 | 5 | Windows hardware checks, resource budgets and release testing | Planned |
 
 Keep YouTube on upstream's exclusive yt-dlp route. The 0.11.5 browser resolver, custom

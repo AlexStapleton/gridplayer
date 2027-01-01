@@ -4,7 +4,7 @@ from typing import Any, cast
 
 from streamlink import NoPluginError, PluginError, Streamlink
 from streamlink.plugin import Plugin
-from streamlink.stream.hls import HLSStream, MuxedHLSStream
+from streamlink.stream.hls import HLSStream, MuxedHLSStream, parse_m3u8
 from streamlink.stream.http import HTTPStream
 
 from gridplayer.models.stream import HashableDict, Stream, Streams, StreamSessionOpts
@@ -12,7 +12,11 @@ from gridplayer.settings import Settings
 from gridplayer.utils.errors.network_errors import log_failure
 from gridplayer.utils.net.network import configure_session
 from gridplayer.utils.url_resolve.resolver_base import ResolverBase
-from gridplayer.utils.url_resolve.static import NoResolverPlugin, ResolverFailed
+from gridplayer.utils.url_resolve.static import (
+    NoResolverPlugin,
+    ResolvedVideo,
+    ResolverFailed,
+)
 from gridplayer.utils.url_resolve.stream_detect import (
     is_hls_live_stream,
     is_http_live_stream,
@@ -20,6 +24,30 @@ from gridplayer.utils.url_resolve.stream_detect import (
 
 
 class StreamlinkResolver(ResolverBase):
+    @classmethod
+    def from_browser_hls(cls, url: str, agent: str) -> ResolvedVideo:
+        """Check the native session can read a playlist before accepting it.
+
+        Streamlink's generic HLS plugin can return a single live stream even
+        for an empty playlist. Browser response types alone are unreliable.
+        """
+        resolver = cls("hls://" + url, headers={"User-Agent": agent} if agent else None)
+        limit = 512 * 1024
+        data = bytearray()
+        with resolver._session.http.get(url, stream=True, timeout=5) as response:
+            for chunk in response.iter_content(16384):
+                if len(data) + len(chunk) > limit:
+                    raise NoResolverPlugin
+                data.extend(chunk)
+            text = data.decode("utf-8-sig").strip()
+            if not text.startswith("#EXTM3U"):
+                raise NoResolverPlugin
+            playlist = parse_m3u8(text, response.url)
+            if not (playlist.playlists or playlist.segments):
+                raise NoResolverPlugin
+
+        return resolver.resolve()
+
     @property
     def title(self) -> str:
         return self._plugin.get_title() or self.url

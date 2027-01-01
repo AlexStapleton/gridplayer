@@ -52,3 +52,37 @@ policy and keep browser-specific recovery isolated. Keep tile cookies separate.
   1080p videos, add the 1440p60 video and seek twice. Then cold-start all three
   together. Check actual decoded sizes, first picture, audio and independent
   seeking. Run both before and after enabling browser support.
+
+## Same three videos, two Windows builds
+
+The December 29 browser prototype (4f8d8cb) and January 1 upstream 0.7.0
+sessions both used bundled yt-dlp 2026.12.12. The second log also contains an
+older session. Only lines 1393 onward belong to this comparison.
+
+| Video | Prototype | Published 0.7.0 |
+| --- | --- | --- |
+| ORSHHnYm_P0 | Played after retry | Played after retry |
+| uiva-z0L_Jo | 26 streams, failed to open | 27 streams, HLS video with separate audio. Sound failed three times, then both played at 10:15:27 |
+| BA0dj6jaQhw | Exhausted three retries | 27 streams, renewed request returned HTTP 403 and retries ended at 10:15:22 |
+
+These separate runs establish that the failure can occur without Playwright.
+They do not isolate a particular client, format, network or build change. The
+prototype log shows no Playwright discovery and no HLSProxy requests. Source
+availability and selection should be captured on the same machine at the same
+time before changing player behavior.
+
+### Morphe comparison
+
+Morphe's Android [stream data request](https://github.com/MorpheApp/morphe-patches/blob/99002f12e624a9003d5379faf25a22adb9d04aa1/extensions/shared-youtube/library/src/main/java/app/morphe/extension/shared/spoof/requests/StreamingDataRequest.java#L1125-L1195)
+tries a sequence of client responses and returns usable streaming data. Its
+[preference check](https://github.com/MorpheApp/morphe-patches/blob/99002f12e624a9003d5379faf25a22adb9d04aa1/extensions/shared-youtube/library/src/main/java/app/morphe/extension/shared/spoof/PreferredClientCheck.java#L32-L78)
+tracks failures across distinct videos before suggesting a different default.
+Stream information alone does not verify that both tracks can be fetched.
+
+Next experiment, separate from browser discovery. Record selected format IDs,
+protocol and per-track status for initial and refreshed requests without logging
+signed links. Compare the same small range directly and through the local proxy
+using the same request context. For an audio-only refusal, test another compatible
+audio track while preserving video. For a refused initial video, test a genuine
+alternative transport at the same height when available. Keep these experiments
+opt-in, verify first frame and sound, and preserve the upstream default.

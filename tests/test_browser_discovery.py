@@ -19,7 +19,11 @@ from gridplayer.params.static import URLResolver
 from gridplayer.utils.media_lists.list_progress import ReadingStopped
 from gridplayer.utils.url_resolve import resolver_browser as browser
 from gridplayer.utils.url_resolve import url_resolve as routing
-from gridplayer.utils.url_resolve.static import BadURLException, ResolvedVideo
+from gridplayer.utils.url_resolve.static import (
+    BadURLException,
+    NoResolverPlugin,
+    ResolvedVideo,
+)
 from tests.support.net import QuietHandler, url_of
 
 PAGE = "https://events.example/watch/game"
@@ -124,6 +128,67 @@ class EventHandler(QuietHandler):
                 f'<iframe src="{self.server.frame}"></iframe>'.encode(),
                 Content_Type="text/html",
             )
+        elif self.path == "/preload":
+            self.send(
+                200,
+                b"""<video muted preload="auto" src="/clip.mp4"></video>
+                <button onclick="document.querySelector('video').play()">Play</button>""",
+                Content_Type="text/html",
+            )
+        elif self.path == "/interactive":
+            self.send(
+                200,
+                f"""<script>
+                    fetch('/preview.m3u8');
+                    onmessage = () => fetch('/sibling.m3u8');
+                </script>
+                <iframe src="{self.server.frame}-interactive"></iframe>""".encode(),
+                Content_Type="text/html",
+            )
+        elif self.path == "/embed-interactive":
+            self.send(200, b'<iframe src="/click"></iframe>', Content_Type="text/html")
+        elif self.path == "/click":
+            self.send(
+                200,
+                b"""<button onclick="playEvent()">Play</button>
+                <script>
+                fetch('/preview.m3u8');
+                async function playEvent() {
+                    top.postMessage('selected', '*');
+                    await fetch('/empty.m3u8');
+                    await fetch('/live.m3u8');
+                    await fetch('/manifest');
+                }
+                </script>""",
+                Content_Type="text/html",
+            )
+        elif self.path == "/bound.m3u8":
+            if self.headers.get("User-Agent") != "GridPlayerTest":
+                self.send(403)
+                return
+            self.send(
+                200,
+                b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nclip.mp4\n#EXT-X-ENDLIST\n",
+                Content_Type="application/vnd.apple.mpegurl",
+            )
+        elif self.path == "/empty.m3u8":
+            self.send(
+                200,
+                b"#EXTM3U\n#EXT-X-ENDLIST\n",
+                Content_Type="application/vnd.apple.mpegurl",
+            )
+        elif self.path == "/html.m3u8":
+            self.send(
+                200,
+                b"<html>unavailable</html>",
+                Content_Type="application/vnd.apple.mpegurl",
+            )
+        elif self.path == "/large.m3u8":
+            self.send(
+                200,
+                b"#EXTM3U\n" + b"#" * 524288,
+                Content_Type="application/vnd.apple.mpegurl",
+            )
         elif self.path == "/embed":
             self.send(200, b'<iframe src="/player"></iframe>', Content_Type="text/html")
         elif self.path == "/player":
@@ -132,7 +197,7 @@ class EventHandler(QuietHandler):
                 b'<script>setTimeout(()=>fetch("/live.m3u8"),100)</script>',
                 Content_Type="text/html",
             )
-        elif self.path == "/live.m3u8":
+        elif self.path in {"/live.m3u8", "/preview.m3u8", "/sibling.m3u8", "/manifest"}:
             self.send(
                 200,
                 b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4,\nclip.mp4\n#EXT-X-ENDLIST\n",
@@ -156,8 +221,10 @@ def event_page(serving):
     return url_of(event, "/watch"), url_of(player, "/live.m3u8")
 
 
-def test_handoff_through_streamlink(event_page):
+@pytest.mark.parametrize("path", ["live.m3u8", "manifest"])
+def test_handoff_through_streamlink(event_page, path):
     _, media = event_page
+    media = media.replace("live.m3u8", path)
     result = browser._handoff(media, "hls")
     assert result.streams.best[1].url == media
 
@@ -168,6 +235,7 @@ def test_nested_browser_discovery(event_page):
     result = browser.discover_video(page, threading.Event(), interactive=False)
     assert result.streams.best[1].url == media
     assert result.title == "127.0.0.1"
+    assert "Chrome/" in result.streams.best[1].session.session_headers["User-Agent"]
 
 
 def test_manual_retry_uses_the_worker_once(mocker):
@@ -187,18 +255,26 @@ def test_manual_retry_uses_the_worker_once(mocker):
         resolver.cleanup()
 
 
-def test_manual_retry_does_not_leak_to_normal_reload(mocker):
+@pytest.mark.parametrize("closed", [False, True])
+def test_manual_retry_does_not_leak_to_normal_reload(mocker, closed):
     from tests.support.blocks import opening_part_of
 
     block = mocker.Mock()
+    block.is_closing = block.is_file_let_go = False
     block.video_params.uri = PAGE
     block.video_params.read_as_list = False
     block.ctx.lists.is_waiting.return_value = False
     block.navigation.is_list_file_gone = False
     opening = opening_part_of(block)
     mocker.patch.object(opening, "ensure_driver")
+    original = opening.url_resolver
+    original.is_closed = closed
+    fresh = mocker.Mock(is_closed=False)
+    make = mocker.patch.object(opening, "_make_resolver", return_value=fresh)
     block.reload.side_effect = opening.start
     opening.try_browser()
+    assert make.call_count == int(closed)
+    assert opening.url_resolver is (fresh if closed else original)
     block.reload()
     opening.url_resolver.resolve_browser.assert_called_once_with(PAGE)
     opening.url_resolver.resolve.assert_called_once_with(PAGE, block.item_headers)
@@ -215,3 +291,80 @@ def test_browser_action_only_on_eligible_errors():
     assert not overlay.browser_button.isHidden()
     overlay.set_mode(OverlayMode.LOADING)
     assert overlay.browser_button.isHidden()
+
+
+@pytest.mark.parametrize("invalid", ["empty", "html", "large"])
+def test_invalid_browser_playlist_is_rejected(event_page, invalid):
+    _, media = event_page
+    with pytest.raises(NoResolverPlugin):
+        browser._handoff(media.replace("live.m3u8", invalid + ".m3u8"), "hls")
+
+
+@pytest.mark.skipif(not os.getenv("GP_TEST_BROWSER"), reason="Needs Edge or Chromium")
+@pytest.mark.parametrize("action", ["Auto", "2.", "3.", "Cancel", "preload"])
+def test_interactive_waits_for_selected_frame_and_skips_decoys(
+    event_page, mocker, action
+):
+    from playwright.async_api import async_playwright
+
+    url, media = event_page
+    preload = action == "preload"
+    url = url.replace("/watch", "/preload" if preload else "/interactive")
+
+    async def choose():
+        async with async_playwright() as driver:
+            async with await driver.chromium.launch(
+                executable_path=os.getenv("GP_CHROMIUM_PATH"),
+                channel="msedge"
+                if sys.platform == "win32" and not os.getenv("GP_CHROMIUM_PATH")
+                else None,
+                chromium_sandbox=True,
+            ) as client:
+                context = await client.new_context()
+                page = await context.new_page()
+                async with asyncio.timeout(12):
+                    async with page.expect_response(
+                        "**/clip.mp4" if preload else "**/preview.m3u8"
+                    ):
+                        watch = asyncio.create_task(
+                            browser._watch_page(page, url, True)
+                        )
+                    player = page.frame_locator("iframe").frame_locator("iframe")
+                    if preload:
+                        await page.get_by_role("button").click()
+                    else:
+                        async with page.context.expect_page() as opened:
+                            await player.get_by_role("button").click()
+                        picker = await opened.value
+                        await picker.get_by_role("button", name=action).click()
+                    return await watch
+
+    if action == "Cancel":
+        with pytest.raises(browser.DiscoveryError, match="cancelled"):
+            asyncio.run(choose())
+        return
+    found = asyncio.run(choose())
+    if preload:
+        assert found == {url.replace("/preload", "/clip.mp4"): "file"}
+        return
+    alternate = media.replace("live.m3u8", "manifest")
+    if action == "3.":
+        media = alternate
+    expected = {media}
+    if action == "Auto":
+        expected.add(alternate)
+        expected.add(media.replace("live.m3u8", "empty.m3u8"))
+    assert set(found) == expected
+    mocker.patch.object(
+        browser, "_discover", return_value=browser._Discovery(found, "GridPlayerTest")
+    )
+    video = browser.discover_video(url, threading.Event(), interactive=True)
+    assert video.streams.best[1].url == media
+
+
+def test_browser_agent_reaches_hls_and_proxy_session(event_page):
+    _, media = event_page
+    bound = media.replace("live.m3u8", "bound.m3u8")
+    stream = browser._handoff(bound, "hls", "GridPlayerTest").streams.best[1]
+    assert stream.url == bound
+    assert stream.session.session_headers["User-Agent"] == "GridPlayerTest"
