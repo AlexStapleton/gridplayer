@@ -25,6 +25,7 @@ from gridplayer.models.video import Video
 from gridplayer.player.manager import Commands
 from gridplayer.player.managers.actions import ActionsManager
 from gridplayer.player.managers.active_block import ActiveBlockManager
+from gridplayer.widgets.cell_phase import CellPhase
 from gridplayer.widgets.video_block import VideoBlock
 from gridplayer.widgets.video_block_audio import AudioControl
 from gridplayer.widgets.video_block_load import OpenedStream
@@ -99,6 +100,8 @@ class _Block(QObject, StandInCell):
 
     is_video_initialized = VideoBlock.is_video_initialized
     is_local_file = VideoBlock.is_local_file
+    is_stopped = VideoBlock.is_stopped
+    _phase = CellPhase.READY
 
     def __init__(self):
         super().__init__()
@@ -114,6 +117,8 @@ class _Block(QObject, StandInCell):
         )
         self.warnings = []
         self.overlay_control = Mock()
+        self.recovery = Mock()
+        self.is_meant_to_play_change = Mock()
         self.reloads = []
         self.video_track_unmapped = False
 
@@ -128,6 +133,9 @@ class _Block(QObject, StandInCell):
     @property
     def is_playable(self):
         return self.is_video_initialized
+
+    def take_pause_sent(self):
+        pass
 
     def reset(self, is_link_kept=False):
         pass

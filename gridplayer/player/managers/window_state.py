@@ -18,7 +18,7 @@ from gridplayer.utils.system.taskbar import (
     is_taskbar_hiding_available,
     set_hidden_from_taskbar,
 )
-from gridplayer.widgets.video_block import VideoBlock
+from gridplayer.widgets.cell_hold import CellHold
 from gridplayer.widgets.video_overlay import OverlayBlock
 
 
@@ -41,14 +41,11 @@ class _QuitWatcher(QObject):
 class WindowStateManager(ManagerBase):
     name = "window_state"
 
-    pause_on_minimize = pyqtSignal()
     closing = pyqtSignal()
     # minimized or in the tray, with nothing on screen to watch
     away_changed = pyqtSignal(bool)
 
     connections = (
-        ("video_blocks.videos_reloaded", "take_new_cells"),
-        ("pause_on_minimize", "video_blocks.cmd_all_pause"),
         ("away_changed", "screensaver.set_away"),
         ("away_changed", "video_blocks.update_on_show"),
         # every manager's stop, the playlist closed and the window gone
@@ -61,8 +58,6 @@ class WindowStateManager(ManagerBase):
         super().__init__(**kwargs)
 
         self._is_maximized_pre_fullscreen = False
-
-        self.pre_minimize_unpaused: list[VideoBlock] = []
 
         self._is_away = False
 
@@ -85,12 +80,7 @@ class WindowStateManager(ManagerBase):
         if not env.IS_LINUX and Settings().get("player/stay_on_top"):
             self.parent().setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
 
-        self._is_maximized_pre_fullscreen = all(
-            (
-                Settings().get("player/start_fullscreen"),
-                Settings().get("player/start_maximized"),
-            )
-        )
+        self._is_maximized_pre_fullscreen = self._is_full_screen_start_maximized()
 
         app = running_app()
 
@@ -109,6 +99,13 @@ class WindowStateManager(ManagerBase):
 
             # the Dock icon clicked, or the app opened again
             app.applicationStateChanged.connect(self._on_application_state)
+
+    def _is_full_screen_start_maximized(self) -> bool:
+        """Started full screen, to be maximized once that is left."""
+
+        return Settings().get("player/start_fullscreen") and Settings().get(
+            "player/start_maximized"
+        )
 
     @property
     def event_map(self) -> Mapping[QEvent.Type, Callable[..., object]]:
@@ -207,12 +204,6 @@ class WindowStateManager(ManagerBase):
 
     def is_pause_minimized(self) -> bool:
         return PlaylistSettings().get("playlist/pause_minimized")
-
-    def forget_minimize_pause(self) -> None:
-        """Played or paused while minimized, by the media keys: the videos
-        are left as they are on return, rather than played again."""
-
-        self.pre_minimize_unpaused = []
 
     def toggle_pause_minimized(self) -> None:
         PlaylistSettings().set(
@@ -332,25 +323,14 @@ class WindowStateManager(ManagerBase):
         self._is_away = is_away
 
         if not is_away:
-            # those it paused, whatever the setting says by now
-            for v in self.pre_minimize_unpaused:
-                # unless closed meanwhile, by a media key
-                if v in self._ctx.video_blocks:
-                    v.set_pause(False)
-            self.pre_minimize_unpaused = []
+            # whatever the setting says by now
+            for vb in self._ctx.video_blocks:
+                vb.let_go(CellHold.AWAY)
         elif self.is_pause_minimized():
-            self.pre_minimize_unpaused = self._ctx.video_blocks.unpaused
-            self.pause_on_minimize.emit()
+            for vb in self._ctx.video_blocks:
+                vb.hold(CellHold.AWAY)
 
         self.away_changed.emit(is_away)
-
-    def take_new_cells(self, new_cells: Mapping[VideoBlock, VideoBlock]) -> None:
-        """The videos to play again once the window is back, in the cells
-        they were opened again in, given by the old ones."""
-
-        self.pre_minimize_unpaused = [
-            new_cells[v] for v in self.pre_minimize_unpaused if v in new_cells
-        ]
 
     def _on_application_state(self, state: Qt.ApplicationState) -> None:
         if state == Qt.ApplicationState.ApplicationActive and self._is_in_tray:
@@ -382,17 +362,18 @@ class WindowStateManager(ManagerBase):
         )
 
     def window_state(self) -> WindowState:
-        is_maximized = self.parent().isMaximized() or self._is_maximized_pre_fullscreen
+        state = (
+            self._tray_restore_state
+            if self._is_in_tray
+            else self.parent().windowState()
+        )
 
-        if self._is_in_tray:
-            is_maximized = is_maximized or bool(
-                self._tray_restore_state & Qt.WindowState.WindowMaximized
-            )
-            is_fullscreen = bool(
-                self._tray_restore_state & Qt.WindowState.WindowFullScreen
-            )
-        else:
-            is_fullscreen = self.parent().isFullScreen()
+        is_fullscreen = bool(state & Qt.WindowState.WindowFullScreen)
+        is_maximized = bool(state & Qt.WindowState.WindowMaximized)
+
+        # left some other way than by the command, it says nothing any more
+        if is_fullscreen:
+            is_maximized = is_maximized or self._is_maximized_pre_fullscreen
 
         return WindowState(
             is_maximized=is_maximized,
@@ -406,12 +387,19 @@ class WindowStateManager(ManagerBase):
 
         self.parent().restoreGeometry(geometry)
 
+        # opened as the app starts, before the window is shown as the settings
+        # have it
+        is_starting = not self.parent().isVisible() and not self._is_in_tray
+
+        self._is_maximized_pre_fullscreen = (
+            window_state.is_fullscreen and window_state.is_maximized
+        ) or (is_starting and self._is_full_screen_start_maximized())
+
         # in the tray, the window comes back as the playlist has it
         if self._is_in_tray:
-            if window_state.is_fullscreen and window_state.is_maximized:
-                self._is_maximized_pre_fullscreen = True
+            if window_state.is_fullscreen:
                 self._tray_restore_state = Qt.WindowState.WindowFullScreen
-            elif window_state.is_maximized and not window_state.is_fullscreen:
+            elif window_state.is_maximized:
                 self._tray_restore_state = Qt.WindowState.WindowMaximized
             else:
                 self._tray_restore_state = Qt.WindowState.WindowNoState
@@ -419,7 +407,6 @@ class WindowStateManager(ManagerBase):
 
         if window_state.is_fullscreen:
             if window_state.is_maximized:
-                self._is_maximized_pre_fullscreen = True
                 self.parent().showFullScreen()
 
         elif window_state.is_maximized:

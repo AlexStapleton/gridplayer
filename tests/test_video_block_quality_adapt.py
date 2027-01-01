@@ -14,6 +14,7 @@ from gridplayer.models.stream import (
     Streams,
 )
 from gridplayer.models.video import Video
+from gridplayer.widgets.cell_phase import CellPhase
 from gridplayer.widgets.video_block_load import OpenedStream, VideoLoad
 from gridplayer.widgets.video_block_stream import StreamControl
 from gridplayer.widgets.video_frame_base import VideoFrameBase
@@ -50,8 +51,9 @@ def _block(mocker, quality=STREAM_QUALITY_AUTO, playing="360p", pane_height=300)
     block = mocker.Mock()
     block.log = logging.getLogger("test")
     block.is_closing = False
-    block.is_error = False
+    block.phase = CellPhase.READY
     block.is_state_change_in_progress = False
+    block.is_stopped = False
     block.item_headers = {}
     block.driver_class = VideoFrameBase
     # these streams name no language, so the ladder is all of them
@@ -162,9 +164,21 @@ def test_a_pane_in_the_middle_of_loading_is_asked_again_later(mocker):
     block.stream._adapt_timer.start.assert_called_once_with(DELAY_MS)
 
 
+def test_a_pane_whose_stream_is_still_opening_is_asked_again_later(mocker):
+    """Opened again over it, a slow stream would never get to play."""
+
+    block = _adapting(mocker, pane_height=1080)
+    block.phase = CellPhase.LOADING
+
+    block.stream._adapt()
+
+    block.stream.load_quality.assert_not_called()
+    block.stream._adapt_timer.start.assert_called_once_with(DELAY_MS)
+
+
 def test_a_failing_pane_is_left_to_the_retry_timer(mocker):
     block = _adapting(mocker, playing="360p", pane_height=700)
-    block.is_error = True
+    block.phase = CellPhase.FAILED
 
     block.stream._adapt()
 

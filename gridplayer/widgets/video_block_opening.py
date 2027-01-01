@@ -17,6 +17,7 @@ from gridplayer.utils.qt import qt_connect
 from gridplayer.utils.url_resolve.static import ResolvedVideo
 from gridplayer.utils.url_resolve.url_resolve import VideoURLResolver
 from gridplayer.utils.video.pictures import is_qt_picture
+from gridplayer.widgets.cell_phase import CellPhase
 from gridplayer.widgets.video_block_guards import VideoBlockPart
 from gridplayer.widgets.video_block_load import VideoLoad
 from gridplayer.widgets.video_frame_base import VideoFrameBase
@@ -79,6 +80,14 @@ class OpeningControl(VideoBlockPart):
     def start(self) -> None:
         block = self._block
 
+        # Play All reaches a closed one too, till Qt deletes it
+        if block.is_closing:
+            return
+
+        if block.is_file_let_go:
+            block.enter(CellPhase.WAITING)
+            return
+
         # what went wrong before is behind it, but while it is tried again
         if block.recovery.retries == 0:
             block.status.last_error = None
@@ -106,6 +115,7 @@ class OpeningControl(VideoBlockPart):
             block.navigation.go_on_from_gone_file()
             return
 
+        block.enter(CellPhase.LOADING)
         block.sync_cell_background()
         self.ensure_driver()
 
@@ -127,6 +137,9 @@ class OpeningControl(VideoBlockPart):
 
         if self.is_resolved_first:
             block.status.show_resolving_link()
+            # A failed load may have closed the resolver before a retry.
+            if self.url_resolver.is_closed:
+                self.reset_resolver()
             if self._browser_retry:
                 self.url_resolver.resolve_browser(str(block.video_params.uri))
             else:
@@ -166,6 +179,7 @@ class OpeningControl(VideoBlockPart):
                 list_aspect_ratio=block.list_aspect_ratio,
                 list_crop_ratio=block.list_crop_ratio,
                 fill_limit=block.view.fill_limit,
+                is_held=bool(block.holds),
             )
         )
 
@@ -203,6 +217,8 @@ class OpeningControl(VideoBlockPart):
     def finish(self) -> None:
         block = self._block
 
+        block.enter(CellPhase.READY)
+
         # the video is playing, so whatever went wrong before is behind us
         block.status.last_error = None
 
@@ -233,8 +249,7 @@ class OpeningControl(VideoBlockPart):
         block.audio.set_volume(block.video_params.volume)
         block.audio.set_muted(block.video_params.is_muted)
 
-        block.loop.set_start_time(block.video_params.loop_start)
-        block.loop.set_end_time(block.video_params.loop_end)
+        block.loop.put(block.video_params.loop_start, block.video_params.loop_end)
         block.set_rate(block.video_params.rate, is_silent=True)
 
         # for a live stream only: gone on from one, or over, it isn't any more
@@ -457,6 +472,12 @@ class OpeningControl(VideoBlockPart):
         url_resolver.failed.connect(block.status.resolve_failed)
 
         return url_resolver
+
+    def stop_resolving(self) -> None:
+        """Its link looked up no more, if it is: no answer comes."""
+
+        if self.url_resolver is not None and self.url_resolver.is_busy:
+            self.reset_resolver()
 
     def reset_resolver(self) -> None:
         self.url_resolver.error.disconnect()

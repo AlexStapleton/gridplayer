@@ -41,6 +41,18 @@ From `docs/archive/QT6_PLAN.md` 4.2 (2026-11-19).
     jump down and back; on Mesa 26.2 and in the Flatpak they don't.
 - **Look at:** text and lines sharp, the layout the same as at 100%; the cells staying put during a resize.
 
+## The screen saver, the tray, a drag on X11
+
+From the fixes to what state a video cell is in (2026-12-30).
+
+- **Checked:** offscreen, in the real app and in unit tests, with the system's part stood in for.
+- **Not tried:** on a real desktop, by hand.
+- **Look at:**
+  - Windows with a screen saver chosen: it comes on after the last playing video is closed, and after the app is quit
+    while a video plays. Not while another player still plays.
+  - A playlist saved full screen, opened from the tray: the window comes back full screen.
+  - Linux X11, where the app draws the drag itself: a video that closes at its end as it is dragged ends the drag.
+
 ## Linux on NVIDIA or AMD GPUs
 
 From `docs/archive/MPV_PLAN.md` 10.4 and 10.12 (2026-11-11).
@@ -73,6 +85,10 @@ From `docs/archive/MPV_PLAN.md` 11.4 (2026-11-15).
     Hardware VLC's (macOS adjusts through CoreImage, `ci_filters`; the app puts a filter on the CPU in front,
     as on Windows and Linux), and MPV Copy and Shared with an effect on, its shader on a real GPU. On screen and
     in the app's screenshots alike.
+  - The arm64 package's VLC with a list of its plugins (2026-12-30), made as the package is built
+    (`scripts/macos/make_vlc_plugin_list.sh`), as VideoLAN's arm64 VLC comes without: made on GitHub's arm64 runner
+    for the scenarios, not seen in a package yet. `plugins.dat` is to be in its `plugins` folder, and the first video
+    to open at once: without the list each start of VLC took 1.3 s there, 0.02 s with it on the Intel runner.
   - The overlay over Hardware VLC (2026-12, `docs/findings/OVERLAY.md`), seen only on the macOS VM: its fade, and
     16 overlays put away at once without a stall. On that VM, VLC Hardware (always one process on macOS)
     sometimes hangs on Next while letting go of the old video; whether a real Mac does too.

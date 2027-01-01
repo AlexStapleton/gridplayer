@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QLabel,
     QLayout,
     QLineEdit,
     QSpinBox,
@@ -215,10 +216,10 @@ class QCustomSpinboxTimeInput(QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
 
-        main_layout = QVBoxLayout(self)
-        main_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinAndMaxSize)
-        main_layout.addWidget(self.timebox)
-        main_layout.addWidget(self.buttons)
+        self.main_layout = QVBoxLayout(self)
+        self.main_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinAndMaxSize)
+        self.main_layout.addWidget(self.timebox)
+        self.main_layout.addWidget(self.buttons)
 
     @classmethod
     def get_time_ms_int(cls, parent: QWidget | None, title: str) -> int | None:
@@ -227,5 +228,26 @@ class QCustomSpinboxTimeInput(QDialog):
 
         if dialog.exec():
             return abs(dialog.timebox.time().msecsTo(QTime(0, 0, 0)))
+
+        return None
+
+    @classmethod
+    def get_seconds(
+        cls, parent: QWidget | None, title: str, seconds: int, hint: str
+    ) -> int | None:
+        """How long, in whole seconds, None on Cancel. The hint under it says
+        what 0 is: named in the field itself, as a number's is, it couldn't be
+        typed over."""
+
+        dialog = cls(parent=parent)
+        dialog.setWindowTitle(title)
+
+        dialog.timebox.setDisplayFormat("hh:mm:ss")
+        dialog.timebox.setTime(QTime(0, 0).addSecs(seconds))
+
+        dialog.main_layout.insertWidget(1, QLabel(hint, dialog))
+
+        if dialog.exec():
+            return QTime(0, 0).secsTo(dialog.timebox.time())
 
         return None

@@ -26,6 +26,7 @@ from gridplayer.utils.players.media_libs import MediaLib
 from gridplayer.utils.there import there
 from gridplayer.utils.video.aspect_calc import SyncedView
 from gridplayer.utils.video.step_sizes import seek_step_label, seek_step_ms
+from gridplayer.widgets.cell_hold import CellHold
 from gridplayer.widgets.video_block import VideoBlock
 
 # what [ALL] does to the views, which leaves the one synced to out of date
@@ -160,6 +161,7 @@ class VideoBlocksManager(ManagerBase):
     block_connections = (
         ("block.about_to_close", "close_single"),
         ("block.is_paused_change", "playing_count_change"),
+        ("block.is_meant_to_play_change", "playing_count_change"),
         ("block.picture_shape_change", "picture_shape_changed"),
         ("block.crashed", "player_crashed"),
         ("block.sync_percent", "seek_sync_percent(block)"),
@@ -221,6 +223,7 @@ class VideoBlocksManager(ManagerBase):
             "ask_audio_delay": self.cmd_set_audio_delay,
             "ask_list_fail_wait": self.cmd_set_list_fail_wait,
             "ask_picture_time": self.cmd_set_picture_time,
+            "ask_play_time": self.cmd_set_play_time,
             "ask_subtitle_delay": self.cmd_set_subtitle_delay,
             "set_seek_sync": self.choose_seek_sync_mode,
             "line_up_offsets": self.line_up_offsets,
@@ -407,6 +410,16 @@ class VideoBlocksManager(ManagerBase):
             return
 
         self._to_each("still.set_time", seconds)
+
+    def cmd_set_play_time(self) -> None:
+        seconds = self._ctx.dialogs.ask_play_time(
+            self.parent(), PlaylistSettings().get("video_defaults/play_time")
+        )
+
+        if seconds is None:
+            return
+
+        self._to_each("rotation.set_time", seconds)
 
     def cmd_set_subtitle_delay(self) -> None:
         # nothing to see it against while it is being set, so this one is
@@ -687,13 +700,8 @@ class VideoBlocksManager(ManagerBase):
         if not self.is_pause_sync():
             return
 
-        is_kept_paused = (
-            self._app.single_mode.is_on
-            and self._app.single_mode.is_pause_background_videos()
-        )
-
         for vb in self._ctx.video_blocks:
-            if vb is leader or (is_kept_paused and vb.isHidden()):
+            if vb is leader or CellHold.SINGLE_MODE in vb.holds:
                 continue
 
             vb.set_pause(is_paused)
@@ -716,7 +724,7 @@ class VideoBlocksManager(ManagerBase):
             self.seek_sync_mode() != SeekSyncMode.TIMECODE
             or not clock.is_seekable
             or clock.sync.is_held
-            or clock.video_params.is_paused
+            or clock.is_paused
             or clock.seek.is_on_its_way
         ):
             return
@@ -734,10 +742,13 @@ class VideoBlocksManager(ManagerBase):
 
     def sync_frame_step_pause(self, is_paused: bool) -> None:
         """All paused for a step to another frame, where the others follow:
-        their play and pause synced, or the seek that comes with the step."""
+        their play and pause synced, or the seek that comes with the step. Not
+        those Single Mode keeps paused out of sight, as in sync_pause."""
 
         if self.is_pause_sync() or self.seek_sync_mode() != SeekSyncMode.DISABLED:
-            self.set_pause.emit(is_paused)
+            for vb in self._ctx.video_blocks:
+                if CellHold.SINGLE_MODE not in vb.holds:
+                    vb.set_pause(is_paused)
 
     def sync_frame_step(self, leader: VideoBlock) -> None:
         """The others to where the leader's step by its own frames landed, where
@@ -902,15 +913,17 @@ class VideoBlocksManager(ManagerBase):
             # as big as they were: a stream picks its size by its cell's, and
             # one out of sight in Single Mode is not laid out till it's left
             added = [
-                self._add_video_block(video, place)
-                for video, place in zip(videos, places, strict=True)
+                self._add_video_block(video, place, vb.holds)
+                for video, place, vb in zip(videos, places, video_blocks, strict=True)
             ]
+
+        self.playing_count_change()
 
         self.videos_reloaded.emit(dict(zip(video_blocks, added, strict=True)))
 
     @contextlib.contextmanager
     def _count_held(self) -> Generator[None]:
-        """Nothing said of the videos' count meanwhile."""
+        """Nothing said of the videos' count meanwhile, nor of how many play."""
 
         self._count_batch_depth += 1
         try:
@@ -933,6 +946,8 @@ class VideoBlocksManager(ManagerBase):
 
     def _emit_video_count(self) -> None:
         self.video_count_changed.emit(len(self._ctx.video_blocks))
+        # one closed says nothing more itself
+        self.playing_count_change()
 
     def add_videos(self, videos: Iterable[Video]) -> list[VideoBlock]:
         videos = list(videos)
@@ -1014,10 +1029,18 @@ class VideoBlocksManager(ManagerBase):
             repaint_now(self.parent())
 
     def playing_count_change(self) -> None:
+        if self._in_count_batch():
+            return
+
         playing_videos_count = len(self._ctx.video_blocks.unpaused)
         self.playings_videos_count_changed.emit(playing_videos_count)
 
-    def _add_video_block(self, video: Video, place: QRect | None = None) -> VideoBlock:
+    def _add_video_block(
+        self,
+        video: Video,
+        place: QRect | None = None,
+        holds: Iterable[CellHold] = (),
+    ) -> VideoBlock:
         vb = VideoBlock(
             video_driver=self._app.video_driver.video_driver(),
             context=self._ctx,
@@ -1030,6 +1053,8 @@ class VideoBlocksManager(ManagerBase):
 
         connect_block(self, vb)
 
+        # opened paused where it is held
+        vb.hold(*holds)
         vb.set_video(video)
 
         self._ctx.video_blocks.append(vb)

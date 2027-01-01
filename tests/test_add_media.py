@@ -1,6 +1,7 @@
 """Files, folders and lists added or dropped, put into cells the way the
 playlist says or the viewer picks."""
 
+import functools
 import threading
 import time
 from pathlib import Path
@@ -58,6 +59,10 @@ class _Cell(StandInCell):
 
         if self.video_params.end_action not in _STEPPING:
             self.video_params.end_action = VideoEndAction.NEXT_FILE
+
+    def play_read_list(self, list_id, index):
+        self.take_list(list_id, index)
+        self.play_list_item(index)
 
     def play_list_item(self, index):
         media_list = self._lists.get(self.video_params.list_id)
@@ -451,6 +456,69 @@ class TestACellWaitingForItsList:
 
         assert video.uri == tmp_path / "Shows" / "1.mkv"
         assert video.read_as_list is None
+
+    @pytest.fixture
+    def held_reads(self, mocker):
+        """What there was to read, each read only as the test says."""
+
+        held = []
+        mocker.patch.object(
+            add_videos._CellReader,
+            "read",
+            lambda reader, cells, *how: held.extend(
+                functools.partial(reader._read_one, *cell, *how) for cell in cells
+            ),
+        )
+
+        return held
+
+    def test_stopped_and_played_again_as_it_waited_it_is_read_again(
+        self, manager, grid, tmp_path, held_reads
+    ):
+        """The first reading, over at last, is not to end the one that came
+        after it."""
+
+        touch(tmp_path / "Shows", "1.mkv")
+        video = Video(uri=str(tmp_path / "Shows"), read_as_list=True)
+        grid.take([video])
+
+        manager.read_for_cell(video)
+        manager._ctx.lists.stop_waiting(video.id)
+        manager.read_for_cell(video)
+        first, second = held_reads
+
+        first()
+
+        assert manager._ctx.lists.is_waiting(video.id)
+
+        second()
+
+        assert video.uri == tmp_path / "Shows" / "1.mkv"
+        assert not manager._ctx.lists.is_waiting(video.id)
+        assert manager.cells_reading == 0
+
+    def test_stopped_just_as_it_was_read_nothing_is_put_in_it(
+        self, manager, grid, tmp_path, mocker
+    ):
+        """Played again, it is read again."""
+
+        touch(tmp_path / "Shows", "1.mkv")
+        video = Video(uri=str(tmp_path / "Shows"), read_as_list=True)
+        grid.take([video])
+        expand = add_videos.expand_inputs
+
+        def _expand(*args, **kwargs):
+            expanded = expand(*args, **kwargs)
+            manager._ctx.lists.stop_waiting(video.id)
+            return expanded
+
+        mocker.patch.object(add_videos, "expand_inputs", side_effect=_expand)
+
+        manager.read_for_cell(video)
+        _wait_for_reading(manager)
+
+        assert str(video.uri) == str(tmp_path / "Shows")
+        assert video.read_as_list
 
     def test_one_turned_away_by_a_full_grid_is_not_read(
         self, manager, grid, tmp_path, mocker
@@ -888,6 +956,21 @@ class TestDropped:
 
         _groups, _choices, target = asked.call_args.args
         assert target is cell
+
+    def test_in_the_middle_of_a_cell_closed_since_it_is_not_offered(
+        self, manager, tmp_path, mocker
+    ):
+        PlaylistSettings().set("playlist/add_mode", AddMode.ASK)
+        asked = mocker.patch.object(manager, "_ask")
+        (a,) = touch(tmp_path, "a.mp4")
+        cell = SimpleNamespace(
+            has_video=True, video_params=Video(uri=a), media_list=None, is_closing=True
+        )
+
+        _add(manager, [a], drop=(cell, DropZone.CENTER, False))
+
+        asked.assert_not_called()
+        manager._app.grid.cmd_layout_drop.assert_called_once()
 
 
 class TestToldAsAdded:
@@ -1420,6 +1503,30 @@ class TestShownAsItIsRead:
 
         (batch,) = manager.added
         assert len(batch) == 1
+
+    @pytest.mark.usefixtures("asked_mode")
+    def test_the_cell_picked_closed_meanwhile_they_play_in_one_of_their_own(
+        self, manager, grid, slow
+    ):
+        cell = SimpleNamespace(
+            has_video=True,
+            video_params=Video(uri="http://a/b.mp4"),
+            media_list=None,
+            is_closing=False,
+        )
+        manager.add_media(["D:/Big"], drop=(cell, DropZone.CENTER, False))
+        dialog = self._dialog(manager)
+        wait_until(lambda: slow_files_found(manager))
+        slow.gate.set()
+        wait_until(lambda: not dialog.is_reading)
+
+        cell.is_closing = True
+        dialog.choice = lambda: add_videos._ADD_TO_CELL
+        dialog.done(QDialog.DialogCode.Accepted)
+        _wait_for_reading(manager)
+
+        (added,) = grid.placed.values()
+        assert _list_of(manager, added.video_params) is not None
 
     @pytest.mark.usefixtures("asked_mode")
     def test_stopped_asked_about_what_was_found_by_then(self, manager, slow, mocker):

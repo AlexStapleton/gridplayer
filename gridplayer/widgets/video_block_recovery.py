@@ -20,6 +20,7 @@ from gridplayer.params.static import (
 )
 from gridplayer.settings import Settings
 from gridplayer.utils.qt import translate
+from gridplayer.widgets.cell_phase import CellPhase
 from gridplayer.widgets.video_block_guards import VideoBlockPart, while_loading
 from gridplayer.widgets.video_status import LoadStage
 
@@ -100,6 +101,7 @@ class RecoveryControl(VideoBlockPart):
         self._skip_timer.setSingleShot(True)
         self._skip_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._skip_timer.timeout.connect(self._skip)
+        self._is_skipping = False
 
         # the note under a failed item's card counting down to the next one;
         # precise, as the wait it counts down: a coarse timer on Linux runs
@@ -129,8 +131,9 @@ class RecoveryControl(VideoBlockPart):
 
         return self._retries
 
-    def cleaning_up(self) -> None:
-        """Count down to nothing."""
+    def phase_entered(self) -> None:
+        """Count down to nothing: each count is one phase's own, begun once it
+        is entered."""
 
         self._retry_timer.stop()
         self._skip_timer.stop()
@@ -225,9 +228,7 @@ class RecoveryControl(VideoBlockPart):
             return
 
         # held by the viewer, or where it stops anyway: from when it goes on
-        if block.video_params.is_paused or block.time >= (
-            block.loop.end - STALL_END_MARGIN_MS
-        ):
+        if block.is_paused or block.time >= (block.loop.end - STALL_END_MARGIN_MS):
             self._moved_at = time.monotonic()
             return
 
@@ -280,19 +281,24 @@ class RecoveryControl(VideoBlockPart):
             and block.video_driver.length > 0
         )
 
-    def stop_retry_countdown(self) -> None:
-        """The reload counted down to is being made now, the tries kept."""
-
-        self._retry_timer.stop()
-
     @property
     def is_skip_counting(self) -> bool:
         return self._skip_timer.isActive()
 
+    @property
+    def is_skipping(self) -> bool:
+        """Its list going on by itself past the item failed, this moment."""
+
+        return self._is_skipping
+
     def stop_skip(self) -> None:
         """Go on to no other item: the viewer did something else."""
 
+        if not self._skip_timer.isActive():
+            return
+
         self._skip_timer.stop()
+        self._block.is_meant_to_play_change.emit()
 
     def stop_skip_note(self) -> None:
         self._note_timer.stop()
@@ -351,7 +357,7 @@ class RecoveryControl(VideoBlockPart):
             f"Network error, retry {self._retries} in {self._countdown}s"
         )
 
-        self._block.forget_failure()
+        self._block.enter(CellPhase.RECONNECTING)
 
         # the driver is of no use until the video is loaded again, and
         # holding on to it keeps a VLC player busy for the whole wait
@@ -427,7 +433,7 @@ class RecoveryControl(VideoBlockPart):
         """On to the item that comes next, now rather than in a moment: the
         way the list goes by itself where it does, at its end as well."""
 
-        self._skip_timer.stop()
+        self.stop_skip()
 
         if self._block.is_closing or self._block.media_list is None:
             return
@@ -454,12 +460,17 @@ class RecoveryControl(VideoBlockPart):
 
     @while_loading
     def retry_times_dialog(self) -> None:
-        times = self._block.ctx.dialogs.ask_number(
-            self._block.parent(),
-            translate("Dialog - Set reload attempts", "Set reload attempts", "Header"),
-            self._block.video_params.network_retry_times,
-            at_least=1,
-            at_most=MAX_NETWORK_RETRIES,
+        times = self._block.ask(
+            lambda: self._block.ctx.dialogs.ask_number(
+                self._block.parent(),
+                translate(
+                    "Dialog - Set reload attempts", "Set reload attempts", "Header"
+                ),
+                self._block.video_params.network_retry_times,
+                at_least=1,
+                at_most=MAX_NETWORK_RETRIES,
+            ),
+            is_of_cell=True,
         )
 
         if times is not None:
@@ -504,8 +515,11 @@ class RecoveryControl(VideoBlockPart):
 
     @while_loading
     def fail_wait_dialog(self) -> None:
-        wait_sec = self._block.ctx.dialogs.ask_fail_wait(
-            self._block.parent(), self._block.video_params.list_fail_wait_sec
+        wait_sec = self._block.ask(
+            lambda: self._block.ctx.dialogs.ask_fail_wait(
+                self._block.parent(), self._block.video_params.list_fail_wait_sec
+            ),
+            is_of_cell=True,
         )
 
         if wait_sec is not None:
@@ -609,6 +623,8 @@ class RecoveryControl(VideoBlockPart):
         if self._skip_timer.interval() > 0:
             self._note_timer.start()
 
+        self._block.is_meant_to_play_change.emit()
+
     def _restart_skip_count(self) -> None:
         """The count to the next item after a failed one, once what is done
         then was changed: started over, or called off."""
@@ -619,7 +635,7 @@ class RecoveryControl(VideoBlockPart):
         if self._is_skipped:
             self.start_skip_count()
         else:
-            self._skip_timer.stop()
+            self.stop_skip()
 
         self.refresh_skip_note()
 
@@ -629,5 +645,11 @@ class RecoveryControl(VideoBlockPart):
 
         # along the list the way it goes by itself; on to the next where it
         # doesn't
-        if not self._block.ending.step_on(self._block.video_params.end_action):
-            self._block.navigation.next(is_end=True)
+        self._is_skipping = True
+        try:
+            self._block.ending.go_on()
+        finally:
+            self._is_skipping = False
+
+        # failed still, with nowhere to go on to
+        self._block.is_meant_to_play_change.emit()

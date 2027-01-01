@@ -25,7 +25,9 @@ from gridplayer.utils.system import taskbar as taskbar_module
 from gridplayer.utils.system.keepawake import KeepAwakeMode
 from gridplayer.utils.system.single_instance import Listener
 from gridplayer.utils.system.taskbar import TaskbarHidingBlocker
+from gridplayer.widgets.cell_hold import CellHold
 from gridplayer.widgets.video_block import VideoBlock
+from tests.support.blocks import with_holds
 from tests.support.managers import app_of
 
 URI = "http://example.com/a.mp4"
@@ -34,16 +36,13 @@ URI = "http://example.com/a.mp4"
 class FakeVideo:
     def __init__(self, is_paused=False):
         self.video_params = SimpleNamespace(is_paused=is_paused)
-        self.unpaused_by = []
+        self.holds = set()
 
-    def set_pause(self, is_paused):
-        self.unpaused_by.append(is_paused)
+    def hold(self, *holds):
+        self.holds |= set(holds)
 
-
-class FakeBlocks(list):
-    @property
-    def unpaused(self):
-        return [v for v in self if not v.video_params.is_paused]
+    def let_go(self, *holds):
+        self.holds -= set(holds)
 
 
 class Player:
@@ -67,7 +66,7 @@ class Player:
         self.window = QWidget()
 
         self.ctx = SimpleNamespace(
-            video_blocks=FakeBlocks(),
+            video_blocks=[],
             is_video_decoding_stopped=False,
         )
         app = app_of(
@@ -83,9 +82,6 @@ class Player:
         self.manager = WindowStateManager(context=self.ctx, app=app, parent=self.window)
         self.window.installEventFilter(self.manager)
         self.manager.start()
-
-        self.paused = 0
-        self.manager.pause_on_minimize.connect(self._pause)
 
         self.away = []
         self.manager.away_changed.connect(self.away.append)
@@ -106,9 +102,6 @@ class Player:
     def _set_decoding(self, is_stopped):
         self.ctx.is_video_decoding_stopped = is_stopped
         self.decoding.append(is_stopped)
-
-    def _pause(self):
-        self.paused += 1
 
 
 @pytest.fixture
@@ -342,6 +335,96 @@ class TestBack:
 
         assert in_tray.window.isMaximized()
 
+    def test_a_full_screen_playlist_opened_meanwhile_comes_back_so(self, in_tray):
+        """Full screen from a normal window, not a maximized one."""
+
+        state = window_state_module.WindowState(
+            is_maximized=False, is_fullscreen=True, geometry=""
+        )
+
+        in_tray.manager.restore_window_state(state)
+
+        said = in_tray.manager.window_state()
+        assert said.is_fullscreen
+        assert not said.is_maximized
+
+        in_tray.manager.activate_window()
+        assert in_tray.window.isFullScreen()
+
+
+class TestWindowSaved:
+    """The window's state, as a playlist keeps it."""
+
+    @pytest.fixture
+    def normal(self, player):
+        player.window.show()
+
+        return player.manager.window_state()
+
+    def _said(self, player):
+        state = player.manager.window_state()
+
+        return state.is_maximized, state.is_fullscreen
+
+    def test_full_screen_from_a_maximized_window_is_both(self, player, normal):
+        player.window.showMaximized()
+        player.manager.cmd_fullscreen()
+
+        assert self._said(player) == (True, True)
+
+    def test_a_normal_window_opened_over_it_is_neither(self, player, normal):
+        player.window.showMaximized()
+        player.manager.cmd_fullscreen()
+
+        player.manager.restore_window_state(normal)
+
+        assert not player.window.isMaximized()
+        assert self._said(player) == (False, False)
+
+    def test_full_screen_left_some_other_way_is_neither(self, player, normal):
+        """As by the system's own button."""
+
+        player.window.showMaximized()
+        player.manager.cmd_fullscreen()
+
+        player.window.showNormal()
+
+        assert self._said(player) == (False, False)
+
+    def test_full_screen_from_a_normal_window_opened_over_it_is_left_for_a_normal_one(
+        self, player, normal
+    ):
+        player.manager.cmd_fullscreen()
+        full = player.manager.window_state()
+        player.manager.cmd_fullscreen()
+        player.window.showMaximized()
+        player.manager.cmd_fullscreen()
+
+        player.manager.restore_window_state(full)
+        assert self._said(player) == (False, True)
+
+        player.manager.cmd_fullscreen()
+        assert self._said(player) == (False, False)
+
+    @pytest.mark.parametrize("is_start_maximized", [True, False])
+    def test_started_full_screen_with_a_playlist_it_is_left_as_set_to_start(
+        self, settings, player, is_start_maximized
+    ):
+        """Its playlist is opened before the window is first shown (run_app)."""
+
+        settings.set("player/start_fullscreen", True)
+        settings.set("player/start_maximized", is_start_maximized)
+        player.manager.start()
+        normal = window_state_module.WindowState(
+            is_maximized=False, is_fullscreen=False, geometry=""
+        )
+
+        player.manager.restore_window_state(normal)
+        player.window.showFullScreen()
+        player.manager.cmd_fullscreen()
+
+        assert self._said(player) == (is_start_maximized, False)
+
 
 class TestAway:
     @pytest.fixture
@@ -365,29 +448,34 @@ class TestAway:
 
         tray_player.window.close()
 
-        assert tray_player.paused == 1
+        assert playing.holds == paused.holds == {CellHold.AWAY}
 
         tray_player.manager.activate_window()
 
-        assert playing.unpaused_by == [False]
-        assert paused.unpaused_by == []
+        # what was wanted of them is not touched
+        assert playing.holds == paused.holds == set()
+        assert not playing.video_params.is_paused
+        assert paused.video_params.is_paused
 
     def test_played_again_though_the_setting_is_off_by_then(self, tray_player):
         playing = FakeVideo()
         tray_player.ctx.video_blocks.append(playing)
         tray_player.window.close()
+        assert playing.holds
 
         PlaylistSettings().set("playlist/pause_minimized", False)
         tray_player.manager.activate_window()
 
-        assert playing.unpaused_by == [False]
+        assert not playing.holds
 
     def test_videos_left_playing(self, tray_player):
         PlaylistSettings().set("playlist/pause_minimized", False)
+        playing = FakeVideo()
+        tray_player.ctx.video_blocks.append(playing)
 
         tray_player.window.close()
 
-        assert tray_player.paused == 0
+        assert not playing.holds
 
     def test_pictures_off_and_back_on(self, settings, tray_player):
         settings.set("player/tray_stop_video", True)
@@ -470,6 +558,15 @@ class TestKeepAwake:
         settings.set("player/inhibit_screensaver", False)
 
         screensaver.screensaver_check(2)
+
+        assert screensaver.keepawake.mode is KeepAwakeMode.NONE
+
+    def test_quit_while_a_video_plays_the_screen_saver_is_given_back(self, screensaver):
+        """Windows has it off for all, and for good, not for this process."""
+
+        screensaver.screensaver_check(2)
+
+        screensaver.stop()
 
         assert screensaver.keepawake.mode is KeepAwakeMode.NONE
 
@@ -738,7 +835,7 @@ class TestTrayIcon:
 
 
 def _block(is_paused=False, track_id=0, audio=True, tracks=(0,)):
-    block = Mock()
+    block = with_holds(Mock())
     block.is_video_initialized = True
     block.is_live = False
     block.time = 5000

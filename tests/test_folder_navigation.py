@@ -8,6 +8,7 @@ import pytest
 from PyQt6.QtWidgets import QApplication
 
 from gridplayer.models.audio_selection import AudioExternal
+from gridplayer.models.media_list import ListItem, MediaList
 from gridplayer.models.playlist import Playlist
 from gridplayer.models.video import Video
 from gridplayer.params.static import (
@@ -18,6 +19,9 @@ from gridplayer.params.static import (
 from gridplayer.playlist_settings import PlaylistSettings
 from gridplayer.settings import Settings
 from gridplayer.utils.media_lists.folder_index import FolderIndex, folder_index
+from gridplayer.utils.media_lists.folder_navigator import StepBy
+from gridplayer.widgets.cell_hold import CellHold
+from gridplayer.widgets.cell_phase import CellPhase
 from tests.support.blocks import block_context, dummy_frame
 from tests.support.files import touch
 from tests.support.managers import menu_item_names
@@ -266,18 +270,204 @@ class TestWhileTheTreeIsLookedThrough:
         self, make_block, tree, held_scans, action
     ):
         block = make_block(tree / "a.mp4", is_dir_recursive=True)
-        block.navigation.next(is_end=True)
+        block.navigation.next(by=StepBy.END)
 
         action(block)
         held_scans.finish()
 
         assert _uri(block) == tree / "a.mp4"
 
+    @pytest.mark.parametrize("by", [StepBy.VIEWER, StepBy.END])
+    @pytest.mark.parametrize(
+        ("asked", "is_paused"),
+        [([True], True), ([True, False], False), ([False, True], True)],
+        ids=["paused", "paused and played", "played and paused"],
+    )
+    def test_what_was_asked_meanwhile_is_said_of_the_next_one(
+        self, make_block, tree, held_scans, by, asked, is_paused
+    ):
+        block = make_block(tree / "a.mp4", is_dir_recursive=True)
+        block.set_pause(False)
+        block.navigation.next(by=by)
+
+        for paused in asked:
+            block.set_pause(paused)
+        held_scans.finish()
+
+        assert _uri(block) == tree / "b.mp4"
+        assert block.is_video_initialized
+        assert block.video_params.is_paused == is_paused
+
+    def test_paused_and_next_asked_for_again_the_next_one_plays(
+        self, make_block, tree, held_scans
+    ):
+        block = make_block(tree / "a.mp4", is_dir_recursive=True)
+        block.navigation.next()
+        block.set_pause(True)
+
+        block.navigation.next()
+        held_scans.finish()
+
+        assert _uri(block) == tree / "b.mp4"
+        assert not block.video_params.is_paused
+
+    def test_paused_meanwhile_the_one_after_the_next_plays(
+        self, make_block, tree, held_scans
+    ):
+        block = make_block(tree / "a.mp4", is_dir_recursive=True)
+        block.navigation.next()
+        block.set_pause(True)
+        held_scans.finish()
+
+        block.navigation.next()
+
+        assert _uri(block) == tree / "s1" / "c.mp4"
+        assert not block.video_params.is_paused
+
+    def test_held_for_the_others_meanwhile_the_next_one_plays(
+        self, make_block, tree, held_scans
+    ):
+        """Paused by the sync, not by the viewer."""
+
+        block = make_block(tree / "a.mp4", is_dir_recursive=True)
+        block.set_pause(False)
+        block.navigation.next()
+
+        block.set_own_pause(True)
+        held_scans.finish()
+
+        assert _uri(block) == tree / "b.mp4"
+        assert not block.video_params.is_paused
+
+    @pytest.mark.parametrize(
+        "pause",
+        [
+            pytest.param(lambda block: block.ending.pause_at_start(), id="end"),
+            pytest.param(lambda block: block.still._end(), id="picture's end"),
+        ],
+    )
+    def test_paused_by_the_app_meanwhile_the_next_one_plays(
+        self, make_block, tree, held_scans, pause
+    ):
+        block = make_block(
+            tree / "a.mp4", is_dir_recursive=True, end_action=VideoEndAction.PAUSE
+        )
+        block.navigation.next()
+
+        pause(block)
+        held_scans.finish()
+
+        assert _uri(block) == tree / "b.mp4"
+        assert not block.video_params.is_paused
+
+    def test_paused_just_as_it_came_to_its_end_again_the_next_one_is_paused(
+        self, make_block, tree, held_scans
+    ):
+        """The player says it wrapped around before the pause has landed."""
+
+        block = make_block(tree / "a.mp4", is_dir_recursive=True)
+        block.set_pause(False)
+        block.ending.wrapped()
+
+        block.set_pause(True)
+        block.ending.wrapped()
+        held_scans.finish()
+
+        assert _uri(block) == tree / "b.mp4"
+        assert block.video_params.is_paused
+
+    @pytest.mark.parametrize("is_playing", [True, False])
+    def test_minimized_meanwhile_the_next_one_plays_once_the_window_is_back(
+        self, make_block, tree, held_scans, is_playing
+    ):
+        """This one paused or not: it was asked for."""
+
+        block = make_block(tree / "a.mp4", is_dir_recursive=True)
+        block.set_pause(not is_playing)
+        block.navigation.next()
+
+        block.hold(CellHold.AWAY)
+        held_scans.finish()
+
+        assert _uri(block) == tree / "b.mp4"
+        assert block.is_paused
+
+        block.let_go(CellHold.AWAY)
+
+        assert not block.is_paused
+
+    @pytest.fixture
+    def deleted(self, make_block, tree, held_scans):
+        """A cell whose file was deleted, its next one still looked for."""
+
+        block = make_block(tree / "a.mp4", is_dir_recursive=True)
+        block.let_go_of_file()
+        (tree / "a.mp4").unlink()
+        block.take_file_back()
+        block.navigation.go_on_from_deleted()
+        assert block.phase is CellPhase.WAITING
+
+        return block
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param(
+                lambda block: block.ending.set_action(VideoEndAction.LOOP_FILE),
+                id="end action",
+            ),
+            pytest.param(
+                lambda block: block.navigation.set_dir_recursive(False),
+                id="subfolders off",
+            ),
+        ],
+    )
+    def test_its_file_deleted_it_goes_on_whatever_is_set_meanwhile(
+        self, deleted, tree, held_scans, change
+    ):
+        """There is nothing else for it to wait for."""
+
+        change(deleted)
+        held_scans.finish()
+
+        assert _uri(deleted) == tree / "b.mp4"
+        assert deleted.is_video_initialized
+
+    def test_its_file_deleted_and_given_a_list_meanwhile_it_goes_on_along_it(
+        self, deleted, tree, held_scans
+    ):
+        media_list = deleted.ctx.lists.add(
+            MediaList(
+                items=[
+                    ListItem(uri=tree / "a.mp4"),
+                    ListItem(uri=tree / "s2" / "e.mp4"),
+                ]
+            )
+        )
+
+        deleted.navigation.take_list(media_list.id, 0)
+        held_scans.finish()
+
+        assert _uri(deleted) == tree / "s2" / "e.mp4"
+        assert deleted.is_video_initialized
+
+    def test_its_file_deleted_and_there_again_with_no_other_it_is_played(
+        self, deleted, tree, held_scans
+    ):
+        touch(tree, "a.mp4")
+        deleted.navigation.set_folder_kinds(FolderKinds.PICTURES)
+
+        held_scans.finish()
+
+        assert _uri(deleted) == tree / "a.mp4"
+        assert deleted.is_video_initialized
+        assert deleted.notices[-1] == "No other files to play here"
+
     def test_bookmarks_edited_since_the_end_hold_the_video(
         self, make_block, tree, held_scans
     ):
         block = make_block(tree / "a.mp4", is_dir_recursive=True)
-        block.navigation.next(is_end=True)
+        block.navigation.next(by=StepBy.END)
 
         block.bookmarker._is_editing_one = True
         held_scans.finish()
@@ -310,6 +500,40 @@ class TestWhileTheTreeIsLookedThrough:
 
         assert block.navigation._folder_navigator.is_waiting
 
+    def test_from_a_file_that_failed_the_next_is_gone_on_to(
+        self, make_block, tree, held_scans
+    ):
+        block = make_block(tree / "a.mp4", is_dir_recursive=True)
+        block.error()
+
+        block.navigation.next()
+        held_scans.finish()
+
+        assert _uri(block) == tree / "b.mp4"
+        assert not block.is_error
+
+    def test_failed_as_the_tree_is_looked_through_the_step_is_taken(
+        self, make_block, tree, held_scans
+    ):
+        block = make_block(tree / "a.mp4", is_dir_recursive=True)
+        block.navigation.next()
+
+        block.error()
+        held_scans.finish()
+
+        assert _uri(block) == tree / "b.mp4"
+
+    def test_closed_as_the_tree_is_looked_through_no_step_is_taken(
+        self, make_block, tree, held_scans
+    ):
+        block = make_block(tree / "a.mp4", is_dir_recursive=True)
+        block.navigation.next()
+
+        block.close()
+        held_scans.finish()
+
+        assert _uri(block) == tree / "a.mp4"
+
     def test_a_tree_just_looked_through_is_not_looked_through_twice(
         self, make_block, tmp_path, held_scans
     ):
@@ -321,7 +545,7 @@ class TestWhileTheTreeIsLookedThrough:
         held_scans.finish()
 
         assert held_scans.keys == []
-        assert block._is_error
+        assert block.is_error
 
 
 class TestOffTheInterfaceThread:

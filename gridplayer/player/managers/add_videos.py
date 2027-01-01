@@ -47,7 +47,7 @@ from gridplayer.params.static import (
 from gridplayer.player.managers.base import ManagerBase
 from gridplayer.playlist_settings import PlaylistSettings
 from gridplayer.settings import Settings
-from gridplayer.utils.drop_zone import DropZone, adds_to_list
+from gridplayer.utils.drop_zone import DropZone, adds_to_list, is_gone
 from gridplayer.utils.errors.network_errors import log_failure
 from gridplayer.utils.media_lists import list_formats
 from gridplayer.utils.media_lists.files import extract_mime_uris
@@ -276,9 +276,9 @@ class _CellReader(QObject):
     # items read and how far through the list in percent; see reading_txt
     progress = pyqtSignal(object, str, object, object)
 
-    # the waiting cell's video id, and what was read for it; None where
-    # the cell waits no more, closed
-    done = pyqtSignal(object, object)
+    # the waiting cell's video id, what is set once it waits no more for this
+    # reading, and what was read for it; None where it was stopped
+    done = pyqtSignal(object, object, object)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -316,7 +316,7 @@ class _CellReader(QObject):
         max_list_bytes: int,
     ) -> None:
         if stop.is_set():
-            self.done.emit(video_id, None)
+            self.done.emit(video_id, stop, None)
             return
 
         tell = Throttled(
@@ -332,7 +332,7 @@ class _CellReader(QObject):
             log_failure(logging.getLogger(__name__), "Failed to read what was added", e)
             expanded = Expanded(failed=tuple((uri, str(e)) for uri in uris))
 
-        self.done.emit(video_id, expanded)
+        self.done.emit(video_id, stop, expanded)
 
 
 def fetch_list_url(
@@ -882,13 +882,20 @@ class AddVideosManager(ManagerBase):
 
         self._ctx.lists.tell_waiting(video_id, text, percent)
 
-    def _cell_read(self, video_id: UUID, expanded: Expanded | None) -> None:
+    def _cell_read(
+        self, video_id: UUID, stop: threading.Event, expanded: Expanded | None
+    ) -> None:
         """What was read for a waiting cell put in it: the list played from
         its first item, or the one video it turned out to be. A cell closed
         meanwhile has nothing put in it; one that nothing could be read for
         is closed, and why is said."""
 
         self.cells_reading -= 1
+
+        # stopped, maybe to be played again since, waiting for another reading
+        if stop.is_set():
+            return
+
         self._ctx.lists.stop_waiting(video_id)
 
         block = self._ctx.video_blocks.by_video_id(video_id)
@@ -937,8 +944,7 @@ class AddVideosManager(ManagerBase):
         )
         self._tell_added(media_list)
 
-        block.navigation.take_list(media_list.id, first)
-        block.navigation.play_list_item(first)
+        block.navigation.play_read_list(media_list.id, first)
 
         return True
 
@@ -1001,10 +1007,14 @@ class AddVideosManager(ManagerBase):
         groups: list[Group],
         choice: AddMode | str,
     ) -> None:
+        target = _cell_dropped_on(request.drop)
+
+        if choice == _ADD_TO_CELL and target is None:
+            # closed as the viewer was asked: played one after another still
+            choice = AddMode.ONE_CELL
+
         if choice == _ADD_TO_CELL:
-            drop = there(request.drop, "Nothing was dropped")
-            # onto a cell with a video, else this is not among the choices
-            self._add_to_cell(cast("VideoBlock", drop.dst), groups)
+            self._add_to_cell(there(target, "Nothing was dropped on"), groups)
             is_opened = True
         else:
             is_opened = self._open_in_cells(
@@ -1370,9 +1380,9 @@ def _waiting_video(uri: str) -> Video | None:
 
 def _cell_dropped_on(drop: _Drop | None) -> VideoBlock | None:
     """The cell with a video things were dropped on, None for none, or for
-    an empty one."""
+    an empty one, or one closed since."""
 
-    if drop is None or drop.dst is None:
+    if drop is None or drop.dst is None or is_gone(drop.dst):
         return None
 
     if getattr(drop.dst, "is_empty_cell", False):

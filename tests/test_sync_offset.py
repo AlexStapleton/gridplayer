@@ -4,7 +4,7 @@ the moment is out of it, and playing on once it is back in it."""
 
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import pytest
 from PyQt6.QtCore import QObject
@@ -13,7 +13,9 @@ from gridplayer.params.static import SeekSyncMode, VideoInitialState
 from gridplayer.player.managers.video_blocks import VideoBlocksManager
 from gridplayer.playlist_settings import PlaylistSettings
 from gridplayer.utils.time_txt import offset_txt
+from gridplayer.widgets.cell_phase import CellPhase
 from gridplayer.widgets.video_block import VideoBlock
+from gridplayer.widgets.video_block_navigation import NavigationControl
 from gridplayer.widgets.video_block_sync import (
     CATCH_UP_GUESS_MAX_MS,
     CATCH_UP_TRIES,
@@ -22,7 +24,7 @@ from gridplayer.widgets.video_block_sync import (
     SyncControl,
     SyncHold,
 )
-from tests.support.blocks import stand_in_dialogs
+from tests.support.blocks import stand_in_dialogs, with_holds
 from tests.support.managers import app_of, nothing_synced
 
 LENGTH_MS = 60_000
@@ -77,13 +79,27 @@ class Cell(QObject):
         self.going_to = None
         # a play or pause sent and not yet reported: what it will be
         self.pause_on_its_way = None
+        # told of what the viewer asks for
+        self.navigation = Mock(spec=NavigationControl)
         self.sync = SyncControl(self)
+
+    # not held by the app, but by SyncControl
+    holds = frozenset()
+
+    def let_go(self, *_holds):
+        pass
+
+    @property
+    def is_paused(self):
+        return self.video_params.is_paused
 
     @property
     def is_paused_soon(self):
         if self.pause_on_its_way is not None:
             return self.pause_on_its_way
         return self.video_params.is_paused
+
+    is_pause_wanted = is_paused_soon
 
     def set_own_pause(self, paused):
         self.video_params.is_paused = paused
@@ -281,7 +297,7 @@ class TestHeld:
 
 class TestViewer:
     def _block(self):
-        block = MagicMock()
+        block = with_holds(MagicMock())
         block.is_video_initialized = True
         block._is_state_change_in_progress = False
         block.video_params.is_paused = True
@@ -328,6 +344,7 @@ class TestViewer:
     def test_stopped_by_the_viewer_it_is_out_of_the_time(self):
         block = self._block()
 
+        block.is_closing = False
         VideoBlock.stop_playback(block)
 
         block.sync.drop.assert_called_once_with()
@@ -355,13 +372,17 @@ class TestAskedWhileOnItsWay:
     sent once that one has landed."""
 
     def _block(self):
-        block = MagicMock()
+        block = with_holds(MagicMock())
         block.is_video_initialized = True
-        block.is_loading = False
+        block._phase = CellPhase.READY
         block._is_state_change_in_progress = False
         block._wanted_pause = None
         block.video_params.is_paused = False
         block.set_own_pause = partial(VideoBlock.set_own_pause, block)
+        block._pause_player = partial(VideoBlock._pause_player, block)
+        block._send_pause = partial(VideoBlock._send_pause, block)
+        block._ask_player = partial(VideoBlock._ask_player, block)
+        block.take_pause = partial(VideoBlock.take_pause, block)
         block._set_playback_state.side_effect = lambda state: setattr(
             block.video_params, "is_paused", state == VideoInitialState.PAUSED
         )
@@ -1193,6 +1214,7 @@ def test_paused_soon(is_paused, on_its_way, wanted, soon):
         video_params=SimpleNamespace(is_paused=is_paused),
         _pause_on_its_way=on_its_way,
         _wanted_pause=wanted,
+        _holds=set(),
     )
 
     assert VideoBlock.is_paused_soon.fget(block) == soon
@@ -1211,8 +1233,10 @@ def test_paused_soon(is_paused, on_its_way, wanted, soon):
 def test_meant_to_play(is_held, is_paused_after, is_paused, meant):
     block = SimpleNamespace(
         has_video=True,
-        video_params=SimpleNamespace(is_paused=is_paused),
+        is_error=False,
+        is_paused=is_paused,
         sync=SimpleNamespace(is_held=is_held, is_paused_after=is_paused_after),
+        _holds=set(),
     )
 
     assert VideoBlock.is_meant_to_play.fget(block) == meant

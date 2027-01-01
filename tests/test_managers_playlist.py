@@ -3,7 +3,7 @@ import shutil
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import MagicMock, Mock, call
 from uuid import uuid4
 
 import pytest
@@ -462,12 +462,12 @@ def test_the_order_is_left_out_only_of_a_playlist_shuffled_by_its_own(whose):
     ctx = _ctx_with_grid(GridState())
     b, a = _video("b"), _video("a")
     blocks = [
-        SimpleNamespace(has_video=True, video_params=b),
-        SimpleNamespace(has_video=True, video_params=a),
+        SimpleNamespace(has_video=True, video_to_keep=b),
+        SimpleNamespace(has_video=True, video_to_keep=a),
     ]
-    ctx.video_blocks = SimpleNamespace(
-        videos=[b, a], blocks_for_ids=lambda _ids: blocks
-    )
+    ctx.video_blocks = MagicMock()
+    ctx.video_blocks.__iter__.return_value = blocks
+    ctx.video_blocks.blocks_for_ids.return_value = blocks
     manager, _parent = _make_manager(ctx)
     defaults = {"playlist/shuffle_on_load": whose != "playlist"}
     if whose == "playlist":
@@ -1089,6 +1089,38 @@ def test_reset_grid_override_marks_playlist_changed():
     assert manager._is_playlist_changed() is False
 
     PlaylistSettings().reset("playlist/grid_preallocate")
+
+    assert manager._is_playlist_changed() is True
+
+
+@pytest.mark.parametrize(("is_saved", "is_changed"), [(True, True), (False, False)])
+def test_a_file_left_somewhere_changes_a_playlist_that_keeps_positions(
+    is_saved, is_changed
+):
+    manager, _parent = _make_manager()
+    video = Video(uri="https://example.com/a", file_positions={Path("b.mp4"): 5000})
+    manager._make_playlist = lambda: Playlist(
+        grid_state=GridState(), videos=[video], save_position=is_saved
+    )
+    manager._set_saved_playlist(Path("x.gpls"))
+    assert manager._is_playlist_changed() is False
+
+    video.file_positions = {**video.file_positions, Path("c.mp4"): 7000}
+
+    assert manager._is_playlist_changed() is is_changed
+
+
+def test_a_file_left_somewhere_in_a_snapshot_changes_the_playlist():
+    manager, _parent = _make_manager()
+    video = Video(uri="https://example.com/a")
+    snapshots = {1: Snapshot(grid_state=GridState(), videos=[video])}
+    manager._make_playlist = lambda: Playlist(
+        grid_state=GridState(), videos=[], snapshots=snapshots
+    )
+    manager._set_saved_playlist(Path("x.gpls"))
+    assert manager._is_playlist_changed() is False
+
+    video.file_positions = {Path("b.mp4"): 5000}
 
     assert manager._is_playlist_changed() is True
 

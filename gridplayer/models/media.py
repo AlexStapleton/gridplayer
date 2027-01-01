@@ -295,7 +295,17 @@ class MediaInput:
     # see ViewParams.fill_limit
     fill_limit: int = NO_FILL_LIMIT
 
+    # kept paused by the app for a while, though the viewer wants it to play:
+    # see VideoBlock.hold()
+    is_held: bool = False
+
     _initial_seek_ms: int | None = None
+
+    @property
+    def is_paused(self) -> bool:
+        """To be opened paused."""
+
+        return self.is_held or self.video.is_paused
 
     @property
     def view(self) -> ViewParams:
@@ -337,6 +347,10 @@ class MediaInput:
             raise ValueError("Length is not set")
 
         loop_start = self.video.loop_start or 0
-        loop_end = self.video.loop_end or self.length
+        loop_end = min(self.video.loop_end or self.length, self.length)
+
+        # the file has got shorter since: no loop left in it
+        if loop_start >= loop_end:
+            return random.randint(0, self.length)
 
         return random.randint(loop_start, loop_end)

@@ -1,7 +1,7 @@
 """The Video Parameters window's Playback tab: the speed goes to the videos
 picked, a slider's moves one change to undo; a chapter chosen and stepped
 to is played; the loop's times typed, Set to Now and the chapter as the
-loop; a list's and a live stream's own rows, Source (a list to make) and
+loop; a play time, a list's and a live stream's own rows, Source (a list to make) and
 Network Stream for the stream; the card's reset puts a new video's back;
 Play/Pause; a percent and a time gone to, a jump by the long seek step, the
 next file of the folder, and a list made of it."""
@@ -139,6 +139,15 @@ def _a_lists_rows(d, window, listed):
         lambda: page.list_place.text() == "1/3",
         lambda: page.list_place.text(),
     )
+    d.check("played whole", page.play_time_box.currentText() == "Whole video")
+    choose(d, page.play_time_box, 300)
+    d.check_soon(
+        "its play time, counting",
+        lambda: (
+            listed.video_params.play_time_sec == 300
+            and listed.rotation.left_ms is not None
+        ),
+    )
     choose(d, page.list_end_box, ListEndAction.STOP)
     d.check_soon(
         "its end",
@@ -205,14 +214,14 @@ def _jumps(d, window, feature):
     pick_video(d, window, feature)
     d.pump(0.5)
     d.shot("playback-jumps", window)
-    was_paused = feature.video_params.is_paused
+    was_paused = feature.is_paused
     page.play_pause_button.click()
-    d.wait_until(lambda: feature.video_params.is_paused != was_paused, "Play/Pause")
+    d.wait_until(lambda: feature.is_paused != was_paused, "Play/Pause")
     window.show_card("jump")
     d.pump(0.5)
     d.shot("playback-paused", window)
     page.play_pause_button.click()
-    d.wait_until(lambda: feature.video_params.is_paused == was_paused, "and back")
+    d.wait_until(lambda: feature.is_paused == was_paused, "and back")
     type_in(d, page.go_to_box, "50%")
     half_ms = feature.video_driver.length // 2
     d.wait_until(lambda: abs(feature.time - half_ms) < 2_000, "gone to the middle")

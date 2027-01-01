@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import QTimer
 
 from gridplayer.params.static import LIST_STEP_END_ACTIONS, VideoEndAction
+from gridplayer.utils.media_lists.folder_navigator import StepBy
 from gridplayer.widgets.video_block_guards import VideoBlockPart
 
 if TYPE_CHECKING:
@@ -74,9 +75,9 @@ class EndingControl(VideoBlockPart):
         if self._block.is_live and end_action not in end_actions_for(self._block):
             return
 
-        self._block.navigation.cancel_steps()
-
         self._block.video_params.end_action = end_action
+
+        self._block.navigation.steps_changed()
 
         self._block.still.refresh()
 
@@ -93,7 +94,7 @@ class EndingControl(VideoBlockPart):
 
         end_action = self._block.video_params.end_action
 
-        if self.hold_for_bookmarks():
+        if self.hold_for_questions():
             return
 
         if self.step_on(end_action):
@@ -133,7 +134,7 @@ class EndingControl(VideoBlockPart):
         else:
             self._block.seek.to_loop_start()
 
-    def step_on(self, end_action: VideoEndAction) -> bool:
+    def step_on(self, end_action: VideoEndAction, by: StepBy = StepBy.END) -> bool:
         """On to another file, or item of the list, if that is what the
         video does at its end; whether it went."""
 
@@ -146,31 +147,48 @@ class EndingControl(VideoBlockPart):
         if step is None:
             return False
 
-        step(is_end=True)
+        step(by=by)
 
         return True
 
+    def go_on(self, by: StepBy = StepBy.END) -> None:
+        """On to another, the way it goes at its end; to the next, where it
+        does something else there."""
+
+        if not self.step_on(self._block.video_params.end_action, by):
+            self._block.navigation.next(by=by)
+
+    @property
+    def is_to_stay(self) -> bool:
+        """Something open about the video, which would go with it: a question,
+        or its bookmarks being edited."""
+
+        return self._block.bookmarker.is_editing or self._block.is_asking
+
     def pause_at_start(self) -> None:
         self._block.seek.to_loop_start()
-        self._block.set_pause(True)
+        self._block.set_pause(True, is_viewers=False)
 
-    def hold_for_bookmarks(self) -> bool:
+    def hold_for_questions(self) -> bool:
         """Pause at the start in place of an end action that would take the
-        video out of its cell, while its bookmarks are being edited, and say
-        whether it did.
+        video out of its cell, while its bookmarks are being edited or a
+        question about it is open, and say whether it did.
 
         The bookmarks manager, or a bookmark's name being typed or its
         colour picked, holds the video in its cell: closed, or another file
         put in its place, it would take the bookmarks being edited away with
-        it. The end action is the same again on the next pass.
+        it. So do the windows that ask about it (VideoBlock.ask), its name
+        or its sound's delay: the answer would have nothing to go to. The end
+        action is the same again on the next pass.
         """
 
         end_action = self._block.video_params.end_action
 
-        if (
-            not self._block.bookmarker.is_editing
-            or end_action not in LEAVING_END_ACTIONS
-        ):
+        # a still looped goes on to the next file: see StillControl
+        if self._block.is_still and end_action == VideoEndAction.LOOP_FILE:
+            end_action = VideoEndAction.NEXT_FILE
+
+        if not self.is_to_stay or end_action not in LEAVING_END_ACTIONS:
             return False
 
         self.pause_at_start()

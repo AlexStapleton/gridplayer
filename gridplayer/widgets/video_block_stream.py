@@ -30,6 +30,7 @@ from gridplayer.models.stream import (
 )
 from gridplayer.utils.errors.video_errors import ProxyFailure
 from gridplayer.utils.qt import translate
+from gridplayer.widgets.cell_phase import CellPhase
 from gridplayer.widgets.video_block_guards import (
     VideoBlockPart,
     only_initialized,
@@ -62,11 +63,14 @@ class StreamControl(VideoBlockPart):
         self._reload_timer = QTimer(block)
         self._reload_timer.timeout.connect(block.reload)
 
-    def stop_adapting(self) -> None:
-        """Fit the stream to the pane no more: it is about to be loaded
-        afresh, or let go of."""
+    def phase_entered(self, phase: CellPhase) -> None:
+        """Loaded afresh, or let go of, the stream is fitted to the pane as it
+        loads. A pane resized since then is seen to once it is up.
 
-        self._adapt_timer.stop()
+        The auto reload counts on: one that failed is opened again by it."""
+
+        if phase is not CellPhase.READY:
+            self._adapt_timer.stop()
 
     @property
     def is_adaptive(self) -> bool:
@@ -74,9 +78,6 @@ class StreamControl(VideoBlockPart):
         is."""
 
         return self._block.load.stream.is_adaptive
-
-    def cleaning_up(self) -> None:
-        self.stop_adapting()
 
     def stop_auto_reload(self) -> None:
         """Not opened again by itself any more, until a live stream loads: see
@@ -132,14 +133,19 @@ class StreamControl(VideoBlockPart):
 
     @only_streamable
     def adapt_delay_dialog(self) -> None:
-        delay_sec = self._block.ctx.dialogs.ask_number(
-            self._block.parent(),
-            translate(
-                "Dialog - Set quality adapt delay", "Set quality adapt delay", "Header"
+        delay_sec = self._block.ask(
+            lambda: self._block.ctx.dialogs.ask_number(
+                self._block.parent(),
+                translate(
+                    "Dialog - Set quality adapt delay",
+                    "Set quality adapt delay",
+                    "Header",
+                ),
+                self._block.video_params.quality_adapt_delay_sec,
+                at_least=1,
+                at_most=MAX_QUALITY_ADAPT_DELAY_S,
             ),
-            self._block.video_params.quality_adapt_delay_sec,
-            at_least=1,
-            at_most=MAX_QUALITY_ADAPT_DELAY_S,
+            is_of_cell=True,
         )
 
         if delay_sec is not None:
@@ -164,8 +170,11 @@ class StreamControl(VideoBlockPart):
     @only_initialized
     @only_live
     def reload_timer_dialog(self) -> None:
-        time_min = self._block.ctx.dialogs.ask_auto_reload(
-            self._block.parent(), self._block.video_params.auto_reload_timer_min
+        time_min = self._block.ask(
+            lambda: self._block.ctx.dialogs.ask_auto_reload(
+                self._block.parent(), self._block.video_params.auto_reload_timer_min
+            ),
+            is_of_cell=True,
         )
 
         if time_min is not None:
@@ -309,8 +318,11 @@ class StreamControl(VideoBlockPart):
 
         A dubbed stream is served one language at a time, so another one
         means fetching the ladder again rather than reaching for a track
-        that was never handed over.
+        that was never handed over. Stopped, it is for when it plays.
         """
+
+        if self._block.is_stopped:
+            return
 
         if (
             not self._block.streams
@@ -322,13 +334,7 @@ class StreamControl(VideoBlockPart):
             self._block.audio.apply_wanted_track()
             return
 
-        # the pane is about to be reloaded anyway, and on a ladder that no
-        # longer holds the rung the timer was comparing against
-        self._adapt_timer.stop()
-
-        self._block.reset(is_link_kept=True)
-
-        self.load_quality(self._block.video_params.stream_quality)
+        self._open_again(self._block.video_params.stream_quality)
 
     @while_loading
     @only_streamable
@@ -339,9 +345,23 @@ class StreamControl(VideoBlockPart):
         # picking a rung by hand calls off whatever the pane was about to do
         self._adapt_timer.stop()
 
-        self._block.reset(is_link_kept=True)
+        if self._block.is_stopped:
+            # for when it plays
+            self._block.video_params.stream_quality = quality
+            return
 
+        self._open_again(quality)
+
+    def _open_again(self, quality: str) -> None:
+        """The stream of the link already resolved, in a player started
+        afresh."""
+
+        self._block.take_pause_sent()
+        self._block.reset(is_link_kept=True)
         self.load_quality(quality)
+
+        # one that failed is loading again
+        self._block.is_meant_to_play_change.emit()
 
     @property
     def quality_playing(self) -> str | None:
@@ -426,6 +446,7 @@ class StreamControl(VideoBlockPart):
                 list_aspect_ratio=self._block.list_aspect_ratio,
                 list_crop_ratio=self._block.list_crop_ratio,
                 fill_limit=self._block.view.fill_limit,
+                is_held=bool(self._block.holds),
             )
         )
 
@@ -512,13 +533,17 @@ class StreamControl(VideoBlockPart):
         if self._block.video_params.stream_quality != STREAM_QUALITY_AUTO:
             return
 
-        if self._block.is_error:
-            # a video that is already failing has the retry timer looking
-            # after it, and reloading underneath that would only confuse it
+        # not over a load still under way
+        if (
+            self._block.phase is CellPhase.LOADING
+            or self._block.is_state_change_in_progress
+        ):
+            self._adapt_timer.start(self._adapt_delay_ms)
             return
 
-        if self._block.is_state_change_in_progress:
-            self._adapt_timer.start(self._adapt_delay_ms)
+        # any other is fitted to the pane as it loads: one stopped, or one that
+        # failed, which the count to its reload looks after
+        if self._block.phase is not CellPhase.READY:
             return
 
         quality, _ = self.ladder.fit_to_height(self._pane_height_px)
@@ -530,9 +555,7 @@ class StreamControl(VideoBlockPart):
             f"Pane now fits {quality}, switching from {self.quality_playing}"
         )
 
-        self._block.reset(is_link_kept=True)
-
-        self.load_quality(STREAM_QUALITY_AUTO)
+        self._open_again(STREAM_QUALITY_AUTO)
 
     def _with_audio_language(self, stream: Stream) -> Stream:
         """Hand the proxy only the audio tracks in the language being played.

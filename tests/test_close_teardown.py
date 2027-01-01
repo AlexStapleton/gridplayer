@@ -12,6 +12,8 @@ from gridplayer.player.managers.window_state import WindowStateManager
 from gridplayer.playlist_settings import PlaylistSettings
 from gridplayer.settings import Settings
 from gridplayer.utils.url_resolve.url_resolve import VideoURLResolver
+from gridplayer.widgets.cell_hold import CellHold
+from gridplayer.widgets.cell_phase import CellPhase
 from gridplayer.widgets.video_block import VideoBlock
 from gridplayer.widgets.video_frame_dummy import VideoFrameDummy
 from gridplayer.widgets.video_frame_vlc_sw import VideoFrameVLCSW
@@ -30,6 +32,8 @@ class _StubBlock(StandInCell):
         self.id = name
         self.video_id = name
         self.video_params = MagicMock()
+        self.is_meant_to_play = True
+        self.can_reopen = False
 
     def geometry(self):
         return f"place of {self.id}"
@@ -174,10 +178,12 @@ def test_reload_keeps_the_cells_until_new_ones_take_their_places(blocks_manager)
 
     names = {id(block.video_params): block.id for block in manager._ctx.video_blocks}
 
-    places = []
+    places, held = [], []
+    manager._ctx.video_blocks.by_id("b").holds = {CellHold.AWAY}
 
-    def _add(video, place):
+    def _add(video, place, holds):
         places.append(place)
+        held.append(holds)
         block = _StubBlock(events, names[id(video)] + "'")
         manager._ctx.video_blocks.append(block)
         events.append(("add", block.id))
@@ -208,6 +214,55 @@ def test_reload_keeps_the_cells_until_new_ones_take_their_places(blocks_manager)
     ]
     assert [block.id for block in manager._ctx.video_blocks] == ["a'", "b'"]
     assert places == ["place of a", "place of b"]
+    assert held == [frozenset(), {CellHold.AWAY}]
+
+
+def _playing_counts(manager):
+    counts = []
+    manager.playings_videos_count_changed.connect(counts.append)
+    return counts
+
+
+@pytest.mark.parametrize(
+    "close",
+    [
+        lambda manager: manager.close_single("a"),
+        lambda manager: manager.remove_videos(["a"]),
+        lambda manager: manager.close_all(),
+    ],
+    ids=["single", "some", "all"],
+)
+def test_the_last_one_playing_closed_none_is_said_to_play(blocks_manager, close):
+    """The computer was kept awake with no video open."""
+    manager, with_blocks = blocks_manager
+    with_blocks("a")
+    counts = _playing_counts(manager)
+
+    close(manager)
+
+    assert counts[-1] == 0
+
+
+def test_reloaded_all_play_on_without_a_moment_of_none_playing(blocks_manager):
+    """The screen would be let go off and kept on again."""
+    manager, with_blocks = blocks_manager
+    events = with_blocks("a", "b")
+    counts = _playing_counts(manager)
+
+    names = iter(("c", "d"))
+
+    def _add(_video, _place, _holds):
+        block = _StubBlock(events, next(names))
+        manager._ctx.video_blocks.append(block)
+        # as a cell has it told as it is made
+        manager.playing_count_change()
+        return block
+
+    manager._add_video_block = _add
+
+    manager.reload_videos()
+
+    assert counts == [2]
 
 
 def test_reload_with_no_cells_restarts_the_players(blocks_manager):
@@ -243,7 +298,7 @@ def cell(mocker, tmp_path):
 
     yield block, window
 
-    if not block._is_closing:
+    if not block.is_closing:
         block.close_silently()
     VideoBlock.cleanup(block)
     window.deleteLater()
@@ -483,11 +538,13 @@ class TestPausedWhileLoading:
         block.video_params.playback_state = VideoInitialState.PAUSED
         block.video_driver = mocker.Mock(is_video_initialized=False)
         block.opening.start = mocker.Mock()
+        block.enter(CellPhase.LOADING)
         yield block
         block.video_driver = None
 
     def _loaded(self, block, is_paused=True):
         block.video_driver.is_video_initialized = True
+        block.enter(CellPhase.READY)
         block.playback_status_changed(is_paused)
 
     def test_it_plays_once_loaded_with_no_second_load(self, loading):
@@ -519,7 +576,8 @@ class TestPausedWhileLoading:
         loading.video_driver.set_pause.assert_not_called()
 
     def test_a_stopped_one_is_loaded_to_play(self, loading):
-        loading.video_params.playback_state = VideoInitialState.STOPPED
+        loading.video_driver = None
+        loading.stop_playback()
 
         loading.set_pause(False)
 

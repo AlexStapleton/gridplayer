@@ -15,7 +15,7 @@ from gridplayer.models.audio_selection import (
     AudioSelection,
 )
 from gridplayer.models.bookmark import Bookmark
-from gridplayer.models.media_list import HttpHeaders, file_name_of
+from gridplayer.models.media_list import HttpHeaders, as_path, file_name_of
 from gridplayer.models.setting_defaults import session_field, video_default
 from gridplayer.models.subtitle_selection import (
     SubtitleDefault,
@@ -198,6 +198,13 @@ class Video(BaseModel):
     # how long a still picture is shown before the end action, in seconds;
     # 0 for as long as it is left there (see video_block_still.py)
     picture_time_sec: int = session_field("video_defaults/picture_time")
+    # how long each video is played before the next one takes its place, in
+    # seconds; 0 to its end (see video_block_rotation.py)
+    play_time_sec: int = session_field("video_defaults/play_time")
+    # where the files and links played for that time were left
+    file_positions: dict[Path | str, Annotated[int, Field(ge=0)]] = Field(
+        default_factory=dict
+    )
     # whether the next, previous or a random file is looked for in the
     # folders under the one they started in as well; see utils/media_lists/next_file.py
     is_dir_recursive: bool = session_field("video_defaults/dir_recursive")
@@ -372,6 +379,14 @@ class Video(BaseModel):
 
         return value if parse_aspect_ratio(value) is not None else ""
 
+    @field_validator("file_positions")
+    @classmethod
+    def _files_as_paths(cls, value: dict[Path | str, int]) -> dict[Path | str, int]:
+        """JSON has text for both: a file is looked up by its path, a link by
+        its text."""
+
+        return {as_path(uri): position for uri, position in value.items()}
+
     @field_validator("volume_max")
     @classmethod
     def _known_volume_max(cls, value: int) -> int:
@@ -388,6 +403,16 @@ class Video(BaseModel):
             return value
 
         return value if parse_aspect_ratio(value) is not None else ""
+
+    @model_validator(mode="after")
+    def _loop_of_some_length(self) -> "Video":
+        """A loop that ends where it starts goes nowhere: saved by a version
+        that let one be set, it is left without its end."""
+
+        if self.loop_end is not None and self.loop_end <= (self.loop_start or 0):
+            self.loop_end = None
+
+        return self
 
     @model_validator(mode="after")
     def _crop_one_way(self) -> "Video":

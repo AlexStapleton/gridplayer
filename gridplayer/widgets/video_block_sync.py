@@ -30,6 +30,7 @@ from gridplayer.params.static import MAX_OFFSET_MS, SeekSyncMode
 from gridplayer.playlist_settings import PlaylistSettings
 from gridplayer.utils.qt import translate
 from gridplayer.utils.time_txt import get_time_txt, offset_txt
+from gridplayer.widgets.cell_phase import CellPhase
 from gridplayer.widgets.video_block_guards import (
     VideoBlockPart,
     only_initialized,
@@ -85,7 +86,7 @@ def is_clock(block: "VideoBlock") -> bool:
         block.is_video_initialized
         and block.is_seekable
         and not block.sync.is_held
-        and not block.video_params.is_paused
+        and not block.is_paused
     )
 
 
@@ -159,6 +160,12 @@ class SyncControl(VideoBlockPart):
         return self._is_paused_after
 
     @property
+    def is_waiting_to_play(self) -> bool:
+        """Held before its start, to play from there."""
+
+        return self.hold == SyncHold.WAITING and not self._is_paused_after
+
+    @property
     def is_catching_up(self) -> bool:
         return monotonic() < self._catch_up_until
 
@@ -228,8 +235,10 @@ class SyncControl(VideoBlockPart):
         self.set_offset(0)
 
     def offset_dialog(self) -> None:
-        offset_ms = self._block.ctx.dialogs.ask_sync_offset(
-            self._block.parent(), self.offset
+        offset_ms = self._block.ask(
+            lambda: self._block.ctx.dialogs.ask_sync_offset(
+                self._block.parent(), self.offset
+            )
         )
 
         if offset_ms is not None:
@@ -357,7 +366,7 @@ class SyncControl(VideoBlockPart):
             return
 
         # paused meanwhile, or gone: its next report says when
-        if not clock.is_video_initialized or clock.video_params.is_paused:
+        if not clock.is_video_initialized or clock.is_paused:
             return
 
         self.go_to(-self.offset)
@@ -417,7 +426,7 @@ class SyncControl(VideoBlockPart):
 
         if (
             block.seek.is_on_its_way
-            or block.video_params.is_paused
+            or block.is_paused
             or block.is_paused_soon
             or self._catch_up_to_ms is not None
         ):
@@ -534,7 +543,7 @@ class SyncControl(VideoBlockPart):
         # as it is about to be: played along with others a moment ago, it is
         # to play again once let go (and is paused once that play lands)
         if not self.is_held:
-            self._is_paused_after = block.is_paused_soon
+            self._is_paused_after = block.is_pause_wanted
             block.set_own_pause(True)
 
         self.stop_catching_up()
@@ -602,6 +611,9 @@ class SyncControl(VideoBlockPart):
         loaded again."""
 
         self.hold = None
+        self._stop_watching()
+
+    def _stop_watching(self) -> None:
         self._start_timer.stop()
         self._hold_timer.stop()
         self._clock = None
@@ -617,7 +629,17 @@ class SyncControl(VideoBlockPart):
 
     def cleaning_up(self) -> None:
         """One that failed stays: not held any more, its start timer
-        stopped."""
+        stopped. Paused by its hold alone, it plays once tried again, and so
+        does the next item of its list: nothing is left to let it go.
+
+        One about to be tried again by itself is held still, see reloaded."""
+
+        if self._block.phase is CellPhase.RECONNECTING:
+            self._stop_watching()
+            return
+
+        if self.is_held and not self._is_paused_after and not self._block.is_closing:
+            self._block.take_pause(False)
 
         self.drop()
 

@@ -36,6 +36,7 @@ from gridplayer.utils.errors.video_errors import (
     resolve_error,
     stream_offline_error,
 )
+from gridplayer.utils.media_lists.folder_navigator import StepBy
 from gridplayer.utils.players.media_libs import MediaLib
 from gridplayer.utils.stream_proxy.server import (
     ProxyRequestHandler,
@@ -43,6 +44,7 @@ from gridplayer.utils.stream_proxy.server import (
     StreamProxyServer,
     _proxy_failure,
 )
+from gridplayer.utils.url_resolve import url_resolve
 from gridplayer.utils.url_resolve.static import (
     NoResolverPlugin,
     ResolverFailed,
@@ -58,9 +60,11 @@ from gridplayer.widgets.video_overlay import OverlayMode
 from gridplayer.widgets.video_status import LoadStage, StatusMode
 from tests.support.blocks import block_context, dummy_frame
 from tests.support.net import QuietHandler, url_of
+from tests.support.qt import wait_until
 from tests.support.vlc import BareVlcPlayer
 
 RESOLVE_URL = "gridplayer.utils.url_resolve.url_resolve.resolve_url"
+_RESOLVE = VideoURLResolver.resolve
 PICK_RESOLVERS = "gridplayer.utils.url_resolve.url_resolve._pick_resolvers"
 
 
@@ -632,6 +636,30 @@ def make_cell(mocker, make_video_block):
     return _make
 
 
+@pytest.fixture
+def looked_up(mocker, make_cell):
+    """The links looked up, in the order they are, by the cells' own resolvers:
+    the first is refused, and no answer comes for any after it."""
+
+    links = []
+    release = threading.Event()
+
+    def _resolve(url, *_args, **_kwargs):
+        links.append(url)
+        if len(links) == 1:
+            raise _http_error(503, url)
+        release.wait(5)
+
+    # in place of make_cell's, which looks nothing up
+    mocker.patch.object(VideoURLResolver, "resolve", _RESOLVE)
+    mocker.patch(RESOLVE_URL, side_effect=_resolve)
+
+    yield links
+
+    release.set()
+    wait_until(lambda: not url_resolve._abandoned)
+
+
 class TestOnTheCell:
     def test_a_failed_file_says_why_with_its_tag(self, make_cell, tmp_path):
         video = tmp_path / "a.mp4"
@@ -830,7 +858,7 @@ class TestOnTheCell:
         block.status.show_error_details()
 
         assert block.video_params.uri == files[0]
-        assert not block._is_error
+        assert not block.is_error
         assert not block.recovery.is_skip_counting
 
     def test_next_goes_the_way_the_list_goes_by_itself(
@@ -843,12 +871,12 @@ class TestOnTheCell:
         mocker.patch.object(
             block.navigation,
             "previous",
-            lambda is_end: stepped.append(("back", is_end)),
+            lambda by: stepped.append(("back", by)),
         )
 
         block.overlay.next_clicked.emit()
 
-        assert stepped == [("back", True)]
+        assert stepped == [("back", StepBy.END)]
 
     def test_stopped_it_is_a_stopped_one_like_any_other(self, make_cell, tmp_path):
         video = tmp_path / "a.mp4"
@@ -858,7 +886,7 @@ class TestOnTheCell:
 
         block.stop_playback()
 
-        assert not block._is_error
+        assert not block.is_error
         assert block.overlay.mode is OverlayMode.STOPPED
 
     def test_not_named_by_how_far_it_loaded(self, make_cell, tmp_path):
@@ -916,6 +944,204 @@ class TestOnTheCell:
 
         assert not block.recovery.is_skip_counting
         assert block.video_params.uri == files[0]
+
+    def test_failed_and_stopped_its_link_is_looked_up_again_when_played(
+        self, make_cell, looked_up
+    ):
+        """What looked its link up went as it failed, and was asked again all the
+        same: it loaded for ever, whatever was pressed."""
+
+        link = "https://site.example/watch"
+        block = make_cell(link, network_retry_mode=NetworkRetryMode.OFF)
+        wait_until(lambda: block.is_error)
+
+        block.stop_playback()
+        block.set_pause(False)
+
+        assert block.is_loading
+        wait_until(lambda: looked_up == [link, link])
+
+    def test_played_while_it_reconnects_it_loads_there_and_then(
+        self, make_cell, looked_up
+    ):
+        """And not once more as the count runs out, over the video by then."""
+
+        link = "https://site.example/watch"
+        block = make_cell(
+            link, network_retry_mode=NetworkRetryMode.TIMES, network_retry_times=3
+        )
+        wait_until(block.recovery._retry_timer.isActive)
+
+        block.set_pause(False)
+
+        assert not block.recovery._retry_timer.isActive()
+        wait_until(lambda: looked_up == [link, link])
+
+    def test_failed_it_is_not_one_that_plays(self, make_cell, tmp_path):
+        """It was, for good: the computer was kept awake for it, and Play / Pause
+        All only ever paused."""
+
+        video = tmp_path / "a.mp4"
+        video.touch()
+        block = make_cell(video, playback_state=VideoInitialState.PLAYING)
+        assert block.is_meant_to_play
+        told = _playing_told(block)
+
+        block.video_driver_error("Player error")
+
+        assert told == [False]
+
+    def test_failed_for_the_network_it_is_not_one_that_plays(self, make_cell):
+        block = make_cell(
+            "https://site.example/watch",
+            network_retry_mode=NetworkRetryMode.OFF,
+            playback_state=VideoInitialState.PLAYING,
+        )
+        told = _playing_told(block)
+
+        _fail(block, _http_error(503))
+
+        assert told == [False]
+
+    def test_about_to_play_the_next_of_its_list_it_is_one_that_plays(
+        self, make_cell, tmp_path
+    ):
+        block, _ = _failed_list_item(make_cell, tmp_path)
+        block.video_params.playback_state = VideoInitialState.PLAYING
+        assert block.is_meant_to_play
+        told = _playing_told(block)
+
+        block.recovery.set_fail_action(ListFailAction.SHOW_ERROR)
+        block.recovery.set_fail_action(ListFailAction.PLAY_NEXT)
+
+        assert told == [False, True]
+
+    @pytest.mark.parametrize(
+        "call_off",
+        [
+            lambda block: block.navigation.cancel_steps(),
+            lambda block: block.ending.set_action(VideoEndAction.LOOP_FILE),
+            lambda block: block.navigation.leave_list(),
+        ],
+        ids=["another step", "when finished", "leave the list"],
+    )
+    def test_the_next_of_its_list_called_off_it_is_not_one_that_plays(
+        self, make_cell, tmp_path, call_off
+    ):
+        block, _ = _failed_list_item(make_cell, tmp_path)
+        block.video_params.playback_state = VideoInitialState.PLAYING
+        told = _playing_told(block)
+
+        call_off(block)
+
+        assert not block.recovery.is_skip_counting
+        assert told[-1] is False
+
+    def test_tried_again_it_is_one_that_plays_while_it_loads(self, make_cell):
+        """The computer could go to sleep on it, connecting for however long."""
+
+        block = make_cell(
+            "https://site.example/watch",
+            network_retry_mode=NetworkRetryMode.OFF,
+            playback_state=VideoInitialState.PLAYING,
+        )
+        _fail(block, _http_error(503))
+        told = _playing_told(block)
+
+        block.reload()
+
+        assert block.is_loading
+        assert told[-1] is True
+
+    def test_gone_to_again_as_it_loads_it_is_not_loaded_over(
+        self, make_cell, looked_up
+    ):
+        """Next with nothing else to go to. On MPV the first player was left
+        behind, playing on with every cell closed."""
+
+        link = "https://site.example/watch"
+        block = make_cell(link, network_retry_mode=NetworkRetryMode.OFF)
+        wait_until(lambda: block.is_error)
+        block.reload()
+        wait_until(lambda: looked_up == [link, link])
+        load = block.load
+
+        block.navigation.switch_to(link)
+
+        assert block.load is load
+        # opened paused, it was asked for
+        assert not block.is_paused_soon
+
+    def test_gone_to_again_once_failed_it_is_tried_again(self, make_cell, looked_up):
+        """Next with nothing else to go to did nothing."""
+
+        link = "https://site.example/watch"
+        block = make_cell(
+            link, network_retry_mode=NetworkRetryMode.OFF, current_position=5000
+        )
+        wait_until(lambda: block.is_error)
+
+        block.navigation.switch_to(link)
+
+        assert block.is_loading
+        assert not block.video_params.is_paused
+        assert block.video_params.current_position == 0
+        wait_until(lambda: looked_up == [link, link])
+
+    def test_the_one_item_of_a_list_failed_is_left_as_it_is(self, make_cell, tmp_path):
+        """Its list goes on to nothing else: loaded again by itself, one that plays
+        for a moment and breaks would be for ever, from the start each time."""
+
+        file = tmp_path / "a.mp4"
+        file.touch()
+        lists = MediaListsRegistry()
+        media_list = lists.add(MediaList(items=[ListItem(uri=file)]))
+        block = make_cell(
+            file,
+            media_list=media_list,
+            lists=lists,
+            end_action=VideoEndAction.NEXT_FILE,
+            list_fail_wait_sec=0,
+        )
+        assert block.is_video_initialized
+        block.video_params.current_position = 5000
+        load = block.load
+
+        block.video_driver_error("Player error")
+        assert block.recovery.is_skip_counting
+        wait_until(lambda: not block.recovery.is_skip_counting)
+
+        assert block.is_error
+        assert block.load is load
+        assert block.video_params.current_position == 5000
+        assert block.video_params.is_paused
+
+        block.navigation.next()
+
+        assert not block.is_error
+        assert block.load is not load
+
+    def test_tried_again_its_list_goes_on_past_it_no_more(self, make_cell, tmp_path):
+        """It did, over the video loading."""
+
+        block, _ = _failed_list_item(make_cell, tmp_path)
+
+        block.reload()
+
+        assert not block.recovery.is_skip_counting
+
+    def test_closed_it_loads_nothing_more(self, make_cell, mocker):
+        """Play All reaches a cell till Qt deletes it."""
+
+        block = make_cell("https://site.example/watch")
+        block.close()
+        ensure_driver = mocker.patch.object(block.opening, "ensure_driver")
+        resolver = block.opening.url_resolver
+
+        block.set_pause(False)
+
+        ensure_driver.assert_not_called()
+        assert block.opening.url_resolver is resolver
 
     def test_stopped_while_its_link_resolves_what_it_finds_is_let_go(self, make_cell):
         block = make_cell("https://site.example/watch")
@@ -1124,6 +1350,15 @@ def _fail(block, error):
         resolve_error(error, str(block.video_params.uri))
     )
     block.opening.url_resolver.error.emit()
+
+
+def _playing_told(block) -> list[bool]:
+    """Whether it is one that plays, each time it says that may have changed."""
+
+    told = []
+    block.is_meant_to_play_change.connect(lambda: told.append(block.is_meant_to_play))
+
+    return told
 
 
 def _menu_on(block) -> ActiveBlockManager:

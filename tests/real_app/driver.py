@@ -2,7 +2,7 @@
 
 A scenario is a function that takes a Driver; tests/real_app/run.py starts
 the app in a process of its own and hands it one. Everything here runs in
-that process. See AGENTS.md, "Driving the real app".
+that process. See .claude/skills/real-app/SKILL.md.
 """
 
 import json
@@ -457,6 +457,14 @@ class Driver:
         self.errors.append(self._in_part(text))
         self._step(self._in_part(f"ERROR {kind.__name__}: {value}"))
 
+    def wrong_step(self, block, before, phase) -> None:
+        """A cell gone where it can't from where it was, which the app only logs
+        (see VideoBlock.enter)."""
+
+        text = f"cell {block.id} went from {before.name} to {phase.name}"
+        self.errors.append(self._in_part(text))
+        self._step(self._in_part(f"ERROR {text}"))
+
     def crashed(self, traceback_txt: str) -> None:
         """In place of the window the app says a player's crash in."""
 
@@ -556,6 +564,9 @@ class Driver:
         }
 
     def close(self) -> None:
+        # the run ends its process without the player's own close
+        self.managers.screensaver.stop()
+
         for server in self._servers:
             server.shutdown()
 
@@ -815,7 +826,7 @@ STATE = {
     "uri": lambda b: str(b.video_params.uri),
     "title": lambda b: b.title,
     "playable": lambda b: b.is_playable,
-    "paused": lambda b: b.video_params.is_paused,
+    "paused": lambda b: b.is_paused,
     "time": lambda b: b.time,
     "length": lambda b: b.video_driver.length,
     "error": lambda b: b.is_error,
@@ -962,6 +973,7 @@ def start(
     from gridplayer.player import Player
     from gridplayer.plugins import BUNDLED
     from gridplayer.utils import plugin_guard
+    from gridplayer.widgets.video_block import VideoBlock
 
     if not may_plugins_fail:
         # an error in the report, not a box holding the run up
@@ -980,6 +992,7 @@ def start(
     player.show()
 
     driver = Driver(app, player, media, out, may_plugins_fail)
+    VideoBlock._tell_wrong_step = lambda block, *step: driver.wrong_step(block, *step)
     driver.close_unanswered()
     return driver
 

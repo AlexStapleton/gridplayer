@@ -20,6 +20,7 @@ from gridplayer.params.static import (
 from gridplayer.settings import Settings
 from gridplayer.utils.errors.video_errors import unshown_picture_error
 from gridplayer.utils.media_lists.files import _filter_uris
+from gridplayer.utils.media_lists.folder_navigator import StepBy
 from gridplayer.utils.time_txt import is_short_video, tenths_time_txt
 from gridplayer.utils.url_resolve.url_resolve import VideoURLResolver
 from gridplayer.utils.video.pictures import (
@@ -195,7 +196,7 @@ def cell(mocker, tmp_path):
         # a screenshot still being saved says so on the cell once it is
         wait_until(lambda: not block.screenshot._jobs)
     finally:
-        if not block._is_closing:
+        if not block.is_closing:
             block.close_silently()
         VideoBlock.cleanup(block)
         window.deleteLater()
@@ -379,7 +380,7 @@ def test_a_picture_qt_cant_read_is_an_error(cell, tmp_path):
     path.write_bytes(b"not a picture")
 
     cell.set_video(Video(uri=path))
-    wait_until(lambda: cell._is_error)
+    wait_until(lambda: cell.is_error)
 
     assert cell.status.last_error.code == "Qt"
 
@@ -391,7 +392,7 @@ def test_a_read_that_fails_otherwise_is_an_error_too(mocker, cell, tmp_path):
     )
 
     cell.set_video(Video(uri=_picture(tmp_path / "a.png", 64, 64)))
-    wait_until(lambda: cell._is_error)
+    wait_until(lambda: cell.is_error)
 
     assert not cell.is_video_initialized
 
@@ -507,7 +508,7 @@ def test_a_looped_still_moves_on_after_its_time(mocker, cell, tmp_path):
 
     assert cell.overlay._still_txt == still_txt(VideoEndAction.LOOP_FILE, 1000)
     wait_until(lambda: step.called, timeout=3)
-    step.assert_called_once_with(is_end=True)
+    step.assert_called_once_with(by=StepBy.END)
 
 
 def test_a_still_that_stays_has_no_play_pause(cell, tmp_path):
@@ -528,7 +529,7 @@ def test_a_cell_that_failed_still_takes_play_pause(mocker, cell, tmp_path):
     path = tmp_path / "a.jpg"
     path.write_bytes(b"not a picture")
     cell.set_video(Video(uri=path))
-    wait_until(lambda: cell._is_error)
+    wait_until(lambda: cell.is_error)
     set_pause = mocker.patch.object(cell, "set_pause")
     followed = []
     cell.sync_pause.connect(followed.append)
@@ -1194,7 +1195,7 @@ def test_flipping_from_a_status_holds_nothing(cell, tmp_path):
     broken.write_bytes(b"not a picture")
 
     cell.set_video(Video(uri=broken))
-    wait_until(lambda: cell._is_error)
+    wait_until(lambda: cell.is_error)
 
     cell.set_video(Video(uri=_picture(tmp_path / "b.png", 64, 64)))
 

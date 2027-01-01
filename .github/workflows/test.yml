@@ -52,11 +52,10 @@ jobs:
           - { os: ubuntu-latest, python-version: "3.11" }
           - { os: ubuntu-latest, python-version: "3.14" }
           - { os: ubuntu-latest, python-version: "3.15" }
-          # what is only true on the other two shows there. macOS on Intel:
-          # GitHub often has no arm64 Mac to give, and a job left waiting
-          # 15 min is cancelled
+          # what is only true on the other two shows there. macOS on arm64, as
+          # most Macs are: GitHub's Intel ones go in fall 2027
           - { os: windows-latest, python-version: "3.14" }
-          - { os: macos-15-intel, python-version: "3.14" }
+          - { os: macos-15, python-version: "3.14" }
           # arm64, as the Windows and Linux packages are built for it too
           - { os: windows-11-arm, python-version: "3.14" }
           - { os: ubuntu-24.04-arm, python-version: "3.14" }
@@ -113,7 +112,8 @@ jobs:
       - name: Run tests
         run: uv run --locked pytest
 
-  # the real app driven through its menus, see tests/real_app
+  # the real app driven through its menus, see tests/real_app. The folder is
+  # named for the unit tests not to be loaded as well: 3 min of it on a Mac
   real-app:
     strategy:
       fail-fast: false
@@ -148,7 +148,7 @@ jobs:
         # and the 15 slowest runs, to see where a job's time went. On trial,
         # three failures are enough to say it's not there yet
         run: >-
-          uv run --locked pytest -m real_app --basetemp=build/real-app
+          uv run --locked pytest tests/real_app -m real_app --basetemp=build/real-app
           --durations=15 ${{ matrix.trial && '--maxfail=3' || '' }}
 
       # each run's report.json, app.log and screenshots
@@ -173,6 +173,7 @@ jobs:
     name: real-app-mpv (${{ matrix.os }}, ${{ matrix.driver }}${{ matrix.trial && ', trial' || '' }})
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.trial == true }}
+    timeout-minutes: 60
     env:
       UV_PYTHON: "3.14"
       REAL_APP_MPV_DRIVERS: ${{ matrix.driver }}
@@ -199,7 +200,7 @@ jobs:
 
       - name: Run the real app on MPV
         run: >-
-          uv run --locked pytest -m real_app -k mpv --basetemp=build/real-app
+          uv run --locked pytest tests/real_app -m real_app -k mpv --basetemp=build/real-app
           --durations=15 ${{ matrix.trial && '--maxfail=3' || '' }}
 
       - name: Keep what the runs left
@@ -212,10 +213,10 @@ jobs:
             !build/real-app/**/home
 
   # Every scenario on Windows and macOS. Windows's VLC ones and MPV ones side
-  # by side, as on Linux; macOS's on one Intel runner: an arm64 one was most
-  # often not to be had, and the job cancelled after 15 min of waiting
-  # (2026-11-18, -19). A system new here goes in with trial: true, which
-  # holds no release up, until it has passed
+  # by side, as on Linux; macOS's in one job, as GitHub is short of Macs at
+  # times, and a job left waiting for one 15 min is cancelled. A system new
+  # here goes in with trial: true, which holds no release up, until it has
+  # passed
   real-app-desktop:
     strategy:
       fail-fast: false
@@ -225,7 +226,9 @@ jobs:
           - { os: windows-latest, part: mpv, select: mpv }
           - { os: windows-11-arm, part: vlc, select: "not mpv" }
           - { os: windows-11-arm, part: mpv, select: mpv }
-          - { os: macos-15-intel, part: all, select: "" }
+          # two scenarios at a time: with both halves in one job, it held the
+          # whole run up, 29 min to the others' 15
+          - { os: macos-15, part: all, select: "", workers: "-n 2 --dist worksteal" }
     name: real-app-desktop (${{ matrix.os }}, ${{ matrix.part }}${{ matrix.trial && ', trial' || '' }})
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.trial == true }}
@@ -288,8 +291,11 @@ jobs:
 
       - name: Install requirements
         if: runner.os == 'macOS'
+        env:
+          BUILD_MACOS_ARCH: ${{ runner.arch == 'ARM64' && 'arm64' || 'x86_64' }}
         run: |
           brew install --cask vlc
+          scripts/macos/make_vlc_plugin_list.sh /Applications/VLC.app/Contents/MacOS
           . scripts/macos/ffmpeg_pins.sh
           mkdir -p build/ffmpeg
           curl -fsSL -o build/ffmpeg.zip "$FFMPEG_URL"
@@ -299,11 +305,15 @@ jobs:
           scripts/macos/make_libmpv.sh "$(uname -m)" "$PWD/build"
           echo "GP_LIBMPV_PATH=$PWD/build/libmpv-$(uname -m)/libmpv.2.dylib" >> "$GITHUB_ENV"
 
+      - name: Keep dumps of crashes
+        if: runner.os == 'Windows'
+        run: scripts/windows/ci_crash_dumps.sh
+
       # on trial, three failures are enough to say it's not there yet
       - name: Run the real app
         run: >-
-          uv run --locked pytest -m real_app --basetemp=build/real-app
-          -k "${{ matrix.select }}" --durations=15
+          uv run --locked pytest tests/real_app -m real_app --basetemp=build/real-app
+          -k "${{ matrix.select }}" --durations=15 ${{ matrix.workers }}
           ${{ matrix.trial && '--maxfail=3' || '' }}
 
       - name: Keep what the runs left
@@ -313,4 +323,5 @@ jobs:
           name: real-app-runs-${{ matrix.os }}-${{ matrix.part }}
           path: |
             build/real-app
+            build/crash-dumps
             !build/real-app/**/home

@@ -38,17 +38,19 @@ KNOWN_BUGS = {
 # scenarios a slow runner fails now and then, tried up to FLAKY_TRIES times
 # when one of its checks or waits fails, whatever the driver. Not when the app
 # raised or hung, which is a bug wherever it's seen; a pass on a later try is
-# a warning
+# a warning. One comes off the list after 10 CI runs in a row with no such warning
+# of it, the runs that failed not counted
 FLAKY = {
     "cookies": "waits too short for its sound on the Windows runner (mpv_sw)",
-    "pictures": "a bar moves more often than allowed on the Mac runner (mpv_sw)",
+    "pictures": "a clip opens after the wait on the Linux runner (mpv_sw)",
     "pixel_shape": "a stream's picture size is read too early on the Mac runner",
     "seek_sync_scrub": "a slow scrub's times go on on the Mac runner",
     "short_loops": "grabs miss the clip's last frame on every pass on the Mac"
     " runner (mpv_sw)",
     "site_subtitles": "subtitles show after the wait on the Mac runner",
-    "video_parameters_playback": "the app stands still for 20 s as the stream"
-    " starts resolving, on the Windows runners (VLC); cause not found yet",
+    "video_parameters_playback": "the app stood still for 20 s as the stream"
+    " started resolving, on the Windows runners (VLC); fixed in ab1435d6, on"
+    " watch",
     "ytdlp_update": "its dialog opens after the wait on the Mac runner",
 }
 FLAKY_TRIES = 3
@@ -77,8 +79,10 @@ NEEDS_LIBMPV = {
 
 # the scenarios written for VLC that the MPV drivers are held to as well
 ALSO_ON_MPV = (
+    "app_holds",
     "aspect_ratio",
     "audio_effects",
+    "cell_states",
     "click_events_off",
     "cookies",
     "crop_ratio",
@@ -94,6 +98,7 @@ ALSO_ON_MPV = (
     "picture",
     "pictures",
     "pixel_shape",
+    "play_time",
     "playback",
     "seek_sync_scrub",
     "short_loops",

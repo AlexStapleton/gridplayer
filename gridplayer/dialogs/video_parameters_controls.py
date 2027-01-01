@@ -577,6 +577,8 @@ class PictureValueBox(QSpinBox):
         super().__init__(parent)
 
         self._is_mixed = False
+        # a value is typed over the dash they have then
+        self._is_dash_typed_over = False
         # which way from as it is, where there are two ways
         self._is_signed = minimum < 0 if is_signed is None else is_signed
         self._unit = unit
@@ -594,6 +596,7 @@ class PictureValueBox(QSpinBox):
         # first, before whoever is told of the value
         self.valueChanged.connect(self._took_value)
         self.editingFinished.connect(self._took_typed)
+        self.lineEdit().textEdited.connect(self._typed)
 
     def event(self, event: QEvent) -> bool:
         """Its keys its own while it has the focus, as a slider's: Page Up
@@ -617,6 +620,18 @@ class PictureValueBox(QSpinBox):
 
     def _took_value(self) -> None:
         self._is_mixed = False
+
+    def _typed(self, text: str) -> None:
+        """A value typed over the dash stays shown as Enter is pressed, for it to
+        be taken then; cleared again, the dash is back."""
+
+        self._is_dash_typed_over = (
+            self.hasAcceptableInput() and text.strip() != MIXED_TEXT
+        )
+
+    @property
+    def _is_dash_shown(self) -> bool:
+        return self._is_mixed and not self._is_dash_typed_over
 
     def _took_typed(self) -> None:
         """The first video's value typed over the dash: no change of the
@@ -657,6 +672,7 @@ class PictureValueBox(QSpinBox):
 
         self.blockSignals(True)
         self._is_mixed = len(set(values)) > 1
+        self._is_dash_typed_over = False
         self.setValue(values[0] if values else 0)
         text = self.textFromValue(self.value())
         if self.lineEdit().text() != text:
@@ -670,7 +686,7 @@ class PictureValueBox(QSpinBox):
         return number_text(offset, decimals, is_signed=True) + unit
 
     def textFromValue(self, value: int) -> str:
-        if self._is_mixed:
+        if self._is_dash_shown:
             return MIXED_TEXT
 
         return number_text(value, self._decimals, self._is_signed) + self._unit
@@ -732,7 +748,7 @@ class TimeValueBox(PictureValueBox):
         self.setFixedWidth(max(BOX_WIDTH, time_box_width(self)))
 
     def textFromValue(self, value: int) -> str:
-        if self._is_mixed:
+        if self._is_dash_shown:
             return MIXED_TEXT
 
         return timestamp_txt(value, self.maximum(), is_precise=True)

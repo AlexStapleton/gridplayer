@@ -236,18 +236,18 @@ video_blocks.video_count_changed
     10. media_session.refresh
 
 video_blocks.videos_reloaded
-    1. window_state.take_new_cells
-    2. grid.reload_video_grid
-    3. grid_edit.refresh
-    4. tile_edit.refresh
-    5. playlist.update_window_title
-    6. active_block.update_active_under_mouse
-    7. mouse_hide.show_cursor
-    8. single_mode.take_new_cells
-    9. media_session.refresh
+    1. grid.reload_video_grid
+    2. grid_edit.refresh
+    3. tile_edit.refresh
+    4. playlist.update_window_title
+    5. active_block.update_active_under_mouse
+    6. mouse_hide.show_cursor
+    7. single_mode.take_new_cells
+    8. media_session.refresh
 
 video_blocks.videos_removed
     1. active_block.forget_closed
+    2. drag_n_drop.forget_closed
 
 video_driver.crashed
     1. dialogs.player_crashed
@@ -258,9 +258,6 @@ window_state.away_changed
 
 window_state.closing
     1. player.stop_managers
-
-window_state.pause_on_minimize
-    1. video_blocks.cmd_all_pause
 ```
 
 ## Video blocks
@@ -271,23 +268,24 @@ marked `(block)` is told which block it is.
 ```text
  1. block.about_to_close           -> video_blocks.close_single
  2. block.is_paused_change         -> video_blocks.playing_count_change
- 3. block.picture_shape_change     -> video_blocks.picture_shape_changed
- 4. block.crashed                  -> video_blocks.player_crashed
- 5. block.sync_percent             -> video_blocks.seek_sync_percent(block)
- 6. block.sync_time                -> video_blocks.seek_sync_timecode(block)
- 7. block.sync_percent_single      -> video_blocks.seek_all_percent
- 8. block.sync_time_single         -> video_blocks.seek_others_timecode(block)
- 9. block.sync_paused              -> video_blocks.sync_frame_step_pause
-10. block.sync_stepped             -> video_blocks.sync_frame_step(block)
-11. block.sync_pause               -> video_blocks.sync_pause(block)
-12. block.sync_view                -> video_blocks.sync_view(block)
-13. block.sync_view_single         -> video_blocks.sync_view_single(block)
-14. block.sync_rate                -> video_blocks.sync_rate(block)
-15. block.time_change              -> video_blocks.follow_clock(block)
-16. video_blocks.set_pause         -> block.set_pause
-17. video_blocks.set_drag_ui       -> block.set_drag_ui
-18. video_blocks.set_layout_drag   -> block.set_layout_drag
-19. video_blocks.close_all_signal  -> block.close_silently
+ 3. block.is_meant_to_play_change  -> video_blocks.playing_count_change
+ 4. block.picture_shape_change     -> video_blocks.picture_shape_changed
+ 5. block.crashed                  -> video_blocks.player_crashed
+ 6. block.sync_percent             -> video_blocks.seek_sync_percent(block)
+ 7. block.sync_time                -> video_blocks.seek_sync_timecode(block)
+ 8. block.sync_percent_single      -> video_blocks.seek_all_percent
+ 9. block.sync_time_single         -> video_blocks.seek_others_timecode(block)
+10. block.sync_paused              -> video_blocks.sync_frame_step_pause
+11. block.sync_stepped             -> video_blocks.sync_frame_step(block)
+12. block.sync_pause               -> video_blocks.sync_pause(block)
+13. block.sync_view                -> video_blocks.sync_view(block)
+14. block.sync_view_single         -> video_blocks.sync_view_single(block)
+15. block.sync_rate                -> video_blocks.sync_rate(block)
+16. block.time_change              -> video_blocks.follow_clock(block)
+17. video_blocks.set_pause         -> block.set_pause
+18. video_blocks.set_drag_ui       -> block.set_drag_ui
+19. video_blocks.set_layout_drag   -> block.set_layout_drag
+20. video_blocks.close_all_signal  -> block.close_silently
 ```
 
 ## Settings

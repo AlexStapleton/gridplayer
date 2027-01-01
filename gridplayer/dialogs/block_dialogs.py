@@ -129,6 +129,14 @@ class BlockDialogs:
             special_text=translate("Show Pictures For", "Keep showing"),
         )
 
+    def ask_play_time(self, parent: QWidget | None, seconds: int) -> int | None:
+        return QCustomSpinboxTimeInput.get_seconds(
+            parent,
+            translate("Play Time", "Play each video for"),
+            seconds,
+            hint=translate("Play Time", "00:00:00 = the whole video"),
+        )
+
     # one video's own
 
     def ask_video_name(
