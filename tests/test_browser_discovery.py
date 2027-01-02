@@ -413,3 +413,49 @@ def test_driver_failure_is_distinct_from_browser_launch(mocker):
     with pytest.raises(browser.DiscoveryError, match="driver failed") as error:
         asyncio.run(browser._browse(PAGE, True))
     assert "PRIVATE_PATH" not in str(error.value)
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_portable_browser_first_even_without_system_browsers(
+    tmp_path, monkeypatch, mocker, interactive
+):
+    pytest.importorskip("playwright.async_api")
+    root = tmp_path / "Portable Apps" / "GridPlayer"
+    exe = root / "_internal/browser/chrome.exe"
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    engine = mocker.Mock()
+    engine.launch = mocker.AsyncMock()
+
+    async def launch():
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.setattr(sys, "executable", str(root / "GridPlayer.exe"))
+        monkeypatch.delenv("GP_CHROMIUM_PATH", raising=False)
+        await browser._launch(engine, interactive)
+
+    asyncio.run(launch())
+    engine.launch.assert_awaited_once()
+    opts = engine.launch.await_args.kwargs
+    assert opts["executable_path"] == str(exe)
+    assert opts["channel"] is None
+    assert opts["headless"] is not interactive
+    assert opts["chromium_sandbox"] is True
+
+
+@pytest.mark.parametrize("bundled", [None, "broken.exe"])
+def test_packaged_check_cannot_fall_back_to_installed_browser(
+    monkeypatch, mocker, bundled
+):
+    pytest.importorskip("playwright.async_api")
+    monkeypatch.setenv("GP_CHROMIUM_PATH", "installed.exe")
+    mocker.patch.object(browser, "_portable_browser", return_value=bundled)
+    engine = mocker.Mock()
+    engine.launch = mocker.AsyncMock(side_effect=FileNotFoundError())
+    with pytest.raises(browser.DiscoveryError, match="Portable browser"):
+        asyncio.run(browser._launch(engine, True, bundled_only=True))
+    if bundled:
+        engine.launch.assert_awaited_once()
+        assert engine.launch.await_args.kwargs["executable_path"] == bundled
+    else:
+        engine.launch.assert_not_awaited()

@@ -8,6 +8,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -317,16 +318,38 @@ def _launch_failure(exc: Exception) -> str:
     return "startup"
 
 
-async def _launch(engine: "BrowserType", interactive: bool) -> "Browser":
+def _portable_browser() -> str | None:
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return None
+    exe = Path(sys.executable).parent / "_internal" / "browser" / "chrome.exe"
+    return str(exe) if exe.is_file() else None
+
+
+async def _launch(
+    engine: "BrowserType", interactive: bool, *, bundled_only: bool = False
+) -> "Browser":
     from playwright.async_api import Error
 
     opts = network_opts()
-    path = os.environ.get("GP_CHROMIUM_PATH") or None
-    windows = sys.platform == "win32" and path is None
-    channels: tuple[str | None, ...] = ("msedge", "chrome") if windows else (None,)
+    configured = os.environ.get("GP_CHROMIUM_PATH")
+    bundled = _portable_browser()
+    targets: list[tuple[str, str | None, str | None]] = []
+    if bundled_only:
+        if not bundled:
+            raise DiscoveryError("Portable browser missing from ZIP")
+        targets.append(("bundled", bundled, None))
+    elif configured:
+        targets.append(("configured", configured, None))
+    elif sys.platform == "win32":
+        if bundled:
+            targets.append(("bundled", bundled, None))
+        else:
+            _log.warning("Portable browser missing, checking installed browsers")
+        targets.extend([("msedge", None, "msedge"), ("chrome", None, "chrome")])
+    else:
+        targets.append(("chromium", None, None))
     failures = []
-    for channel in channels:
-        target = channel or ("configured" if path else "chromium")
+    for target, path, channel in targets:
         try:
             browser = await engine.launch(
                 headless=not interactive,
@@ -344,7 +367,9 @@ async def _launch(engine: "BrowserType", interactive: bool) -> "Browser":
             continue
         _log.info("Browser launched target=%s interactive=%s", target, interactive)
         return browser
-    if path:
+    if bundled_only:
+        raise DiscoveryError(f"Portable browser launch failed ({failures[0]})")
+    if configured:
         raise DiscoveryError(
             translate("BrowserDiscovery", "Check the browser set in GP_CHROMIUM_PATH")
         )
@@ -354,21 +379,24 @@ async def _launch(engine: "BrowserType", interactive: bool) -> "Browser":
         )
     if "timeout" in failures:
         raise DiscoveryError(translate("BrowserDiscovery", "Browser startup timed out"))
-    if windows:
+    if sys.platform == "win32":
         if all(reason == "missing" for reason in failures):
             raise DiscoveryError(
-                translate("BrowserDiscovery", "Install Microsoft Edge or Google Chrome")
+                translate(
+                    "BrowserDiscovery",
+                    "No browser found. Extract the full portable ZIP or set GP_CHROMIUM_PATH.",
+                )
             )
         raise DiscoveryError(
-            translate(
-                "BrowserDiscovery", "Edge and Chrome failed to start. Check the log."
-            )
+            translate("BrowserDiscovery", "Browser startup failed. Check the log.")
         )
     raise DiscoveryError(translate("BrowserDiscovery", "Could not start Chromium"))
 
 
 @asynccontextmanager
-async def _started_browser(interactive: bool) -> "AsyncGenerator[Browser, None]":
+async def _started_browser(
+    interactive: bool, *, bundled_only: bool = False
+) -> "AsyncGenerator[Browser, None]":
     try:
         from playwright.async_api import Error, async_playwright
     except ImportError:
@@ -379,7 +407,9 @@ async def _started_browser(interactive: bool) -> "AsyncGenerator[Browser, None]"
     launched = False
     try:
         async with async_playwright() as driver:
-            async with await _launch(driver.chromium, interactive) as browser:
+            async with await _launch(
+                driver.chromium, interactive, bundled_only=bundled_only
+            ) as browser:
                 launched = True
                 yield browser
     except (Error, OSError) as exc:
@@ -396,7 +426,10 @@ async def _started_browser(interactive: bool) -> "AsyncGenerator[Browser, None]"
 
 async def check_browser_startup() -> None:
     """Exercise the visible launch path from the packaged app, offline."""
-    async with _started_browser(interactive=True) as browser:
+    async with _started_browser(
+        interactive=True,
+        bundled_only=sys.platform == "win32" and getattr(sys, "frozen", False),
+    ) as browser:
         async with asyncio.timeout(10):
             page = await browser.new_page()
             if await page.evaluate("1 + 1") != 2:

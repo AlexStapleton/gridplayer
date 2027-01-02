@@ -5,8 +5,9 @@
 ## Try the prototype
 
 1. Extract the Windows browser artifact and the portable ZIP inside it to a new
-   folder. Launch GridPlayer.exe with Microsoft Edge or Google Chrome installed. The app includes
-   Playwright and its driver. No Python installation or existing browser profile
+   folder. Launch GridPlayer.exe. Build e491ab1b requires a discoverable Edge or
+   Chrome installation or an explicit browser path. The updated packaging scripts
+   add a private browser to the Windows browser ZIP. No Python installation or existing browser profile
    is needed. For a source checkout, install the browser extra with
    `uv sync --extra browser`. Outside Windows install Chromium with
    `uv run --extra browser playwright install chromium` or set GP_CHROMIUM_PATH.
@@ -41,11 +42,28 @@ Headless discovery can still select a preview. Neither site is verified live.
 The 36020152 Windows test build reported “Could not launch Edge or Chromium”
 on a Golygoals event before page navigation. That build tried Edge only by
 default. It checked the driver version and native playback separately.
-The exact launch failure on the user's PC remains unknown.
+The e491ab1b log reported both msedge and chrome as missing at 19:15:26.
+No browser reached the event. These errors only establish that Playwright
+could not find the programs in its expected locations.
 
-- The next build tries installed Edge, then installed Chrome on launch failure.
-  A configured GP_CHROMIUM_PATH takes precedence and is used exclusively.
+- The browser ZIP includes the matching full browser in
+  `_internal/browser`. The packaged self-check must use this copy even on a
+  runner with installed browsers. The ordinary Windows package is unchanged.
+- An explicit GP_CHROMIUM_PATH takes precedence during normal use. Otherwise
+  the portable app tries its bundled browser, Edge and then Chrome.
   The browser uses a fresh profile with its sandbox enabled.
+- For the older ZIP, close GridPlayer and run these commands in PowerShell
+  from the folder containing GridPlayer.exe. The first run downloads the
+  browser into the driver folder. Rerun the block for later launches. Playwright reuses the download.
+
+  ```powershell
+  $env:PLAYWRIGHT_BROWSERS_PATH = '0'
+  $node = '.\_internal\playwright\driver\node.exe'
+  & $node .\_internal\playwright\driver\package\cli.js install --no-shell chromium
+  $env:GP_CHROMIUM_PATH = & $node -p "require('./_internal/playwright/driver/package').chromium.executablePath()"
+  if (Test-Path -LiteralPath $env:GP_CHROMIUM_PATH) { .\GridPlayer.exe }
+  ```
+
 - Check for “Playwright driver failed” versus “Browser launch failed” in the
   log. Launch diagnostics record the target and a reason category without
   copying browser arguments, signed links or local profile paths.

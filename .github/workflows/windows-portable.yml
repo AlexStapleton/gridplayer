@@ -49,13 +49,14 @@ jobs:
           just stamp-dev-version
           just build-win-package
           mv dist/*-portable.zip "dist/GridPlayer-${GITHUB_SHA:0:8}-win64-portable.zip"
-      - name: Launch a browser from GridPlayer.exe and check MPV and VLC
+      - name: Launch the bundled browser from GridPlayer.exe and check MPV and VLC
         env:
           GP_CHECK_BROWSER: "1"
         run: |
           7z x -bd -o"$RUNNER_TEMP/portable" dist/*-portable.zip > /dev/null
           app="$RUNNER_TEMP/portable/GridPlayer"
           test -d "$app/portable_data"
+          test -s "$app/_internal/browser/chrome.exe"
           driver="$app/_internal/playwright/driver"
           "$driver/node.exe" "$driver/package/cli.js" --version
           test -s "$app"/_internal/streamlink-*.dist-info/METADATA

@@ -35,6 +35,22 @@ PYTHONPATH="$ROOT_DIR" python "$SCRIPT_DIR/generate_file_associations.py" "{APP_
 
 "$ISCC" //O"dist" //F"$APP_NAME-$APP_FILE_VERSION-$INSTALLER_SUFFIX" "$BUILD_DIR/installer.iss"
 
+if [[ ${GP_BUILD_BROWSER:-0} == 1 ]]; then
+    # Use the packaged driver's own revision. Copy the complete browser
+    # directory, including licenses, without shipping build-machine cache paths.
+    (
+        cd "$DIST_DIR/$APP_NAME/_internal/playwright/driver"
+        ./node.exe package/cli.js install --no-shell chromium
+        ./node.exe -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const exe = require("./package").chromium.executablePath();
+            fs.cpSync(path.dirname(exe), "../../browser", {recursive: true});
+            fs.accessSync("../../browser/chrome.exe");
+        '
+    )
+fi
+
 echo "Building portable zip"
 
 pushd "$DIST_DIR"
