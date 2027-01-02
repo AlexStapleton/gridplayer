@@ -78,7 +78,7 @@ def test_browser_fallback_requires_rule_and_failure(settings, mocker):
     fallback.assert_not_called()
     opt_in(settings)
     worker.resolve(PAGE)
-    fallback.assert_called_once_with(PAGE, worker.stop, interactive=False)
+    fallback.assert_called_once_with(PAGE, worker.stop, tile=None)
     native.side_effect = None
     native.return_value = ResolvedVideo("test", False, Streams())
     worker.resolve(PAGE)
@@ -106,7 +106,7 @@ def test_browser_cancel_releases_slot(mocker):
 
     mocker.patch.object(browser, "_browse", wait_for_cancel)
     with pytest.raises(ReadingStopped):
-        browser.discover_video(PAGE, stop, interactive=False)
+        browser.discover_video(PAGE, stop, tile=None)
     assert closed.is_set()
     assert browser._slot.acquire(blocking=False)
     browser._slot.release()
@@ -115,7 +115,7 @@ def test_browser_cancel_releases_slot(mocker):
 def test_missing_dependency_is_actionable(monkeypatch):
     monkeypatch.setitem(sys.modules, "playwright.async_api", None)
     with pytest.raises(browser.DiscoveryError, match="Install"):
-        browser.discover_video(PAGE, threading.Event(), interactive=True)
+        browser.discover_video(PAGE, threading.Event(), tile=browser.BrowserSession())
 
 
 class EventHandler(QuietHandler):
@@ -126,6 +126,19 @@ class EventHandler(QuietHandler):
             self.send(
                 200,
                 f'<iframe src="{self.server.frame}"></iframe>'.encode(),
+                Content_Type="text/html",
+            )
+        elif self.path == "/preloaded-demo":
+            self.send(
+                200,
+                b"""<select onchange="load()"><option selected>Default</option></select>
+                <script>
+                async function load() {
+                    await fetch('/live.m3u8');
+                    await fetch('/manifest');
+                }
+                load();
+                </script>""",
                 Content_Type="text/html",
             )
         elif self.path == "/preload":
@@ -232,7 +245,7 @@ def test_handoff_through_streamlink(event_page, path):
 @pytest.mark.skipif(not os.getenv("GP_TEST_BROWSER"), reason="Needs Edge or Chromium")
 def test_nested_browser_discovery(event_page):
     page, media = event_page
-    result = browser.discover_video(page, threading.Event(), interactive=False)
+    result = browser.discover_video(page, threading.Event(), tile=None)
     assert result.streams.best[1].url == media
     assert result.title == "127.0.0.1"
     assert "Chrome/" in result.streams.best[1].session.session_headers["User-Agent"]
@@ -247,10 +260,10 @@ def test_manual_retry_uses_the_worker_once(mocker):
     videos = []
     resolver.url_resolved.connect(videos.append)
     try:
-        resolver.resolve_browser(PAGE)
+        tile = resolver.resolve_browser(PAGE)
         wait_until(lambda: bool(videos), timeout=5)
         assert videos == [expected]
-        resolve.assert_called_once_with(PAGE, resolver.worker.stop, interactive=True)
+        resolve.assert_called_once_with(PAGE, resolver.worker.stop, tile=tile)
     finally:
         resolver.cleanup()
 
@@ -301,7 +314,7 @@ def test_invalid_browser_playlist_is_rejected(event_page, invalid):
 
 
 @pytest.mark.skipif(not os.getenv("GP_TEST_BROWSER"), reason="Needs Edge or Chromium")
-@pytest.mark.parametrize("action", ["Auto", "2.", "3.", "Cancel", "preload"])
+@pytest.mark.parametrize("action", ["Auto", "2.", "3.", "Cancel", "preload", "demo"])
 def test_interactive_waits_for_selected_frame_and_skips_decoys(
     event_page, mocker, action
 ):
@@ -310,6 +323,10 @@ def test_interactive_waits_for_selected_frame_and_skips_decoys(
     url, media = event_page
     preload = action == "preload"
     url = url.replace("/watch", "/preload" if preload else "/interactive")
+    response = "**/clip.mp4" if preload else "**/preview.m3u8"
+    if action == "demo":
+        url = url.replace("/interactive", "/preloaded-demo")
+        response = "**/manifest"
 
     async def choose():
         async with async_playwright() as driver:
@@ -323,42 +340,65 @@ def test_interactive_waits_for_selected_frame_and_skips_decoys(
                 context = await client.new_context()
                 page = await context.new_page()
                 async with asyncio.timeout(12):
-                    async with page.expect_response(
-                        "**/clip.mp4" if preload else "**/preview.m3u8"
-                    ):
+                    tile = browser.BrowserSession()
+                    async with page.expect_response(response):
                         watch = asyncio.create_task(
-                            browser._watch_page(page, url, True)
+                            browser._watch_page(page, url, tile)
                         )
                     player = page.frame_locator("iframe").frame_locator("iframe")
-                    if preload:
-                        await page.get_by_role("button").click()
+                    if action == "demo":
+                        await page.locator("select").click()
+                        await page.keyboard.press("Enter")
+                        expected_count = 2
                     else:
-                        async with page.context.expect_page() as opened:
-                            await player.get_by_role("button").click()
-                        picker = await opened.value
-                        await picker.get_by_role("button", name=action).click()
+                        button = (page if preload else player).get_by_role("button")
+                        box = await button.bounding_box()
+                        tile.send(
+                            "click",
+                            (box["x"] + 4) / page.viewport_size["width"],
+                            (box["y"] + 4) / page.viewport_size["height"],
+                        )
+                        if preload:
+                            return await watch
+                        expected_count = 3
+                    while len(tile.labels) != expected_count or not tile.frame:
+                        if watch.done():
+                            pytest.fail(f"Early handoff: {watch.result()}")
+                        await asyncio.sleep(0.05)
+                    assert context.pages == [page]
+                    assert all("/" not in label for label in tile.labels)
+                    if action == "Cancel":
+                        watch.cancel()
+                        with pytest.raises(asyncio.CancelledError):
+                            await watch
+                        return None
+                    tile.choice = tile.labels, {"2.": 2, "3.": 3}.get(action, 0)
                     return await watch
 
-    if action == "Cancel":
-        with pytest.raises(browser.DiscoveryError, match="cancelled"):
-            asyncio.run(choose())
-        return
     found = asyncio.run(choose())
+    if action == "Cancel":
+        assert found is None
+        return
     if preload:
         assert found == {url.replace("/preload", "/clip.mp4"): "file"}
         return
+    if action == "demo":
+        media = url.replace("preloaded-demo", "live.m3u8")
     alternate = media.replace("live.m3u8", "manifest")
     if action == "3.":
         media = alternate
     expected = {media}
-    if action == "Auto":
+    if action in {"Auto", "demo"}:
         expected.add(alternate)
+    if action == "Auto":
         expected.add(media.replace("live.m3u8", "empty.m3u8"))
     assert set(found) == expected
     mocker.patch.object(
         browser, "_discover", return_value=browser._Discovery(found, "GridPlayerTest")
     )
-    video = browser.discover_video(url, threading.Event(), interactive=True)
+    video = browser.discover_video(
+        url, threading.Event(), tile=browser.BrowserSession()
+    )
     assert video.streams.best[1].url == media
 
 
@@ -387,8 +427,7 @@ def test_windows_launch_retries_chrome_with_sandbox(monkeypatch, mocker, caplog)
     calls = engine.launch.await_args_list
     assert [call.kwargs["channel"] for call in calls] == ["msedge", "chrome"]
     assert all(
-        call.kwargs["chromium_sandbox"] and not call.kwargs["headless"]
-        for call in calls
+        call.kwargs["chromium_sandbox"] and call.kwargs["headless"] for call in calls
     )
     assert "PRIVATE_PATH" not in caplog.text
 
@@ -411,7 +450,7 @@ def test_driver_failure_is_distinct_from_browser_launch(mocker):
         "Cannot launch Node.js PRIVATE_PATH"
     )
     with pytest.raises(browser.DiscoveryError, match="driver failed") as error:
-        asyncio.run(browser._browse(PAGE, True))
+        asyncio.run(browser._browse(PAGE, browser.BrowserSession()))
     assert "PRIVATE_PATH" not in str(error.value)
 
 
@@ -439,7 +478,7 @@ def test_portable_browser_first_even_without_system_browsers(
     opts = engine.launch.await_args.kwargs
     assert opts["executable_path"] == str(exe)
     assert opts["channel"] is None
-    assert opts["headless"] is not interactive
+    assert opts["headless"] is True
     assert opts["chromium_sandbox"] is True
 
 
@@ -459,3 +498,91 @@ def test_packaged_check_cannot_fall_back_to_installed_browser(
         assert engine.launch.await_args.kwargs["executable_path"] == bundled
     else:
         engine.launch.assert_not_awaited()
+
+
+def test_browser_tile_stays_inside_loading_overlay(delete_after):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QPixmap
+    from PyQt6.QtTest import QTest
+
+    from gridplayer.widgets.browser_tile import BrowserTile
+    from gridplayer.widgets.video_overlay import OverlayBlock, OverlayMode
+    from tests.support.qt import wait_until
+
+    overlay = delete_after(OverlayBlock())
+    overlay.resize(640, 360)
+    overlay.set_mode(OverlayMode.LOADING)
+    overlay.show()
+    session = browser.BrowserSession()
+    overlay.show_browser(session)
+    panel = overlay.findChild(BrowserTile)
+    assert panel.window() == overlay
+    assert panel.isVisible()
+    assert not panel.isWindow()
+    assert not panel.play.isEnabled()
+    overlay.resize(480, 270)
+    wait_until(lambda: panel.size() == overlay.size())
+    session.labels = ("1. HLS · a.example", "2. HLS · b.example")
+    wait_until(panel.play.isEnabled)
+    panel.next_source.click()
+    panel.next_source.click()
+    panel.play.click()
+    assert session.choice == (session.labels, 2)
+    panel.preview.image = QPixmap(800, 450)
+    QTest.mouseClick(panel.preview, Qt.MouseButton.LeftButton)
+    command, x, y = session.commands.get_nowait()
+    assert command == "click"
+    assert abs(x - 0.5) < 0.02
+    assert abs(y - 0.5) < 0.02
+    session.finished.set()
+    wait_until(panel.isHidden)
+    assert not panel.timer.isActive()
+    overlay.set_mode(OverlayMode.VIDEO)
+    overlay.close()
+
+
+@pytest.mark.skipif(not os.getenv("GP_TEST_BROWSER"), reason="Needs Edge or Chromium")
+@pytest.mark.parametrize("cancel", [False, True])
+def test_real_worker_preview_inside_overlay(event_page, delete_after, cancel):
+    from gridplayer.widgets.browser_tile import BrowserTile
+    from gridplayer.widgets.video_overlay import OverlayBlock, OverlayMode
+    from tests.support.qt import wait_until
+
+    overlay = delete_after(OverlayBlock())
+    overlay.resize(500, 320)
+    overlay.set_mode(OverlayMode.LOADING)
+    overlay.show()
+    resolver = routing.VideoURLResolver()
+    videos = []
+    resolver.url_resolved.connect(videos.append)
+    url = event_page[0].replace("/watch", "/preloaded-demo")
+    try:
+        session = resolver.resolve_browser(url)
+        overlay.show_browser(session)
+        panel = overlay.findChild(BrowserTile)
+        wait_until(
+            lambda: (
+                len(session.labels) == 2
+                and panel.play.isEnabled()
+                and not panel.preview.image.isNull()
+            ),
+            timeout=20,
+        )
+        assert panel.isVisible()
+        assert panel.window() == overlay
+        if cancel:
+            overlay.stop_clicked.connect(resolver.cleanup)
+            panel.stop.click()
+            wait_until(session.finished.is_set, timeout=10)
+            assert not videos
+        else:
+            panel.play.click()
+            wait_until(lambda: bool(videos), timeout=12)
+            assert videos[0].streams.best[1].url == url.replace(
+                "preloaded-demo", "live.m3u8"
+            )
+        wait_until(panel.isHidden)
+        assert not panel.timer.isActive()
+    finally:
+        resolver.cleanup()
+        overlay.close()

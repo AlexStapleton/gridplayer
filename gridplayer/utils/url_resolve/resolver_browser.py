@@ -9,6 +9,7 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from queue import Empty, Full, Queue
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -106,6 +107,39 @@ _INTERACTION_SCRIPT = """
 """
 
 
+class BrowserSession:
+    """One lookup. Only immutable snapshots cross between Qt and Playwright."""
+
+    def __init__(self) -> None:
+        self.frame = b""
+        self.labels: tuple[str, ...] = ()
+        self.finished = threading.Event()
+        self.commands: Queue[tuple[str, float, float]] = Queue(maxsize=16)
+        self.choice: tuple[tuple[str, ...], int] | None = None
+
+    def send(self, command: str, x: float = 0, y: float = 0) -> None:
+        try:
+            self.commands.put_nowait((command, x, y))
+        except Full:
+            pass  # discard excess scroll events rather than block Qt
+
+    async def handle_input(self, page: "Page") -> None:
+        try:
+            command, x, y = self.commands.get_nowait()
+        except Empty:
+            return
+        size = page.viewport_size
+        if size is None:
+            return
+        if command == "click":
+            await page.mouse.click(x * size["width"], y * size["height"])
+        elif command == "scroll":
+            await page.mouse.move(x * size["width"], size["height"] / 2)
+            await page.mouse.wheel(0, y)
+        else:
+            await page.keyboard.press(command)
+
+
 def _in_player(frame: "Frame", selected: "Frame") -> bool:
     current: Frame | None = frame
     while current is not None:
@@ -115,63 +149,11 @@ def _in_player(frame: "Frame", selected: "Frame") -> bool:
     return False
 
 
-async def _pick_feed(page: "Page", found: dict[str, str]) -> dict[str, str]:
-    """Use an isolated tab so the event page cannot control the picker."""
-    picker = await page.context.new_page()
-    choices = list(found)
-    labels = [
-        f"{i}. {found[url].upper()} · {urlsplit(url).hostname}"
-        for i, url in enumerate(choices, 1)
-    ]
-    await picker.set_content("""
-        <title>GridPlayer</title>
-        <style>
-            body {background:#222;color:white;font:18px system-ui;
-                  max-width:38em;margin:8vh auto;padding:1em}
-            button {display:block;width:100%;text-align:left;padding:1em;
-                    margin:.5em 0;font:inherit;border:0;border-radius:.4em;
-                    overflow-wrap:anywhere;cursor:pointer}
-            button:hover,button:focus {background:#ace}
-        </style>
-        <h2></h2><p></p>
-    """)
-    await picker.bring_to_front()
-    index = await picker.evaluate(
-        """([title, hint, labels]) => new Promise(resolve => {
-        document.querySelector("h2").textContent = title;
-        document.querySelector("p").textContent = hint;
-        labels.forEach((label, i) => {
-            const button = document.createElement("button");
-            button.textContent = label;
-            button.onclick = () => resolve(i);
-            document.body.append(button);
-        });
-    })""",
-        [
-            translate("BrowserDiscovery", "Choose a stream for GridPlayer"),
-            translate(
-                "BrowserDiscovery",
-                "Some streams may be different qualities of the same feed.",
-            ),
-            [
-                translate("BrowserDiscovery", "Auto (try up to three streams)"),
-                *labels,
-                translate("BrowserDiscovery", "Cancel"),
-            ],
-        ],
-    )
-    if index == 0:
-        return found
-    if index > len(choices):
-        raise DiscoveryError(
-            translate("BrowserDiscovery", "Stream selection cancelled")
-        )
-    url = choices[index - 1]
-    return {url: found[url]}
-
-
-async def _observe(browser: "Browser", url: str, interactive: bool) -> _Discovery:
+async def _observe(
+    browser: "Browser", url: str, tile: BrowserSession | None
+) -> _Discovery:
     context = await browser.new_context(
+        viewport={"width": 800, "height": 450},
         accept_downloads=False,
         service_workers="block",
         user_agent=network_opts().user_agent or None,
@@ -180,12 +162,15 @@ async def _observe(browser: "Browser", url: str, interactive: bool) -> _Discover
         page = await context.new_page()
         # Read from the blank tab before any third-party scripts can run.
         agent = await page.evaluate("navigator.userAgent")
-        return _Discovery(await _watch_page(page, url, interactive), agent)
+        return _Discovery(await _watch_page(page, url, tile), agent)
     finally:
         await context.close()
 
 
-async def _watch_page(page: "Page", url: str, interactive: bool) -> dict[str, str]:
+async def _watch_page(
+    page: "Page", url: str, tile: BrowserSession | None
+) -> dict[str, str]:
+    interactive = tile is not None
     found: dict[str, str] = {}
     selected: Frame | None = None
     observed: dict[tuple[Frame, str], str] = {}
@@ -263,6 +248,16 @@ async def _watch_page(page: "Page", url: str, interactive: bool) -> dict[str, st
         ready.set()
 
     def clear_frame(frame: "Frame") -> None:
+        nonlocal playing
+        if frame == page.main_frame:
+            found.clear()
+            observed.clear()
+            playing = None
+            ready.clear()
+        elif frame == selected:
+            found.clear()
+            playing = None
+            ready.clear()
         for key in list(observed):
             if key[0] == frame:
                 del observed[key]
@@ -273,28 +268,60 @@ async def _watch_page(page: "Page", url: str, interactive: bool) -> dict[str, st
     page.on("response", response_seen)
     page.on("close", lambda _: ready.set())
     await page.goto(url, wait_until="commit")
-    while True:
+    if tile is None:
         await ready.wait()
+        await asyncio.sleep(0.8)
         if page.is_closed():
             raise DiscoveryError("Browser closed before media appeared")
-        # A second selection during the collection window resets the candidates.
-        await asyncio.sleep(0.8)
+        return found
+
+    # A page may have already loaded all of its playlists. Make those
+    # available immediately, without automatically taking a preview.
+    next_frame = 0.0
+    settle_at = 0.0
+    previous: tuple[str, ...] = ()
+    while not page.is_closed():
+        now = time.monotonic()
         if playing is not None and playing in observed:
             return {playing[1]: observed[playing]}
+        feeds = found.copy() or {
+            src: kind
+            for (frame, src), kind in observed.items()
+            if kind in {"hls", "dash"}
+            and (selected is None or _in_player(frame, selected))
+        }
+        if tuple(feeds) != previous:
+            previous = tuple(feeds)
+            tile.labels = tuple(
+                f"{i}. {kind.upper()} · {urlsplit(src).hostname}"
+                for i, (src, kind) in enumerate(feeds.items(), 1)
+            )
+            _log.info("Tile browser sources=%d after_input=%s", len(feeds), bool(found))
+        choice = tile.choice
+        if choice is not None:
+            labels, index = choice
+            if labels is tile.labels and feeds:
+                if index == 0:
+                    return feeds
+                if 0 < index <= len(feeds):
+                    src = previous[index - 1]
+                    return {src: feeds[src]}
+            tile.choice = None
         if found:
-            if interactive and len(found) > 1:
-                return await _pick_feed(page, found.copy())
-            return found
-        if playing is not None and playing[1].startswith("blob:"):
-            # A MediaSource URL does not identify its backing manifest.
-            feeds = {
-                src: kind
-                for (frame, src), kind in observed.items()
-                if frame == playing[0] and kind in {"hls", "dash"}
-            }
-            if feeds:
-                return await _pick_feed(page, feeds)
-        ready.clear()
+            if not settle_at:
+                settle_at = now + 0.8
+            if now >= settle_at and len(found) == 1:
+                return found
+        else:
+            settle_at = 0
+        await tile.handle_input(page)
+        if now >= next_frame:
+            # A low-rate preview exists only during discovery. Native
+            # playback never receives browser frames or browser audio.
+            tile.frame = await page.screenshot(type="jpeg", quality=65, timeout=4000)
+            next_frame = time.monotonic() + 0.25
+        await asyncio.sleep(0.04)
+    raise DiscoveryError("Browser closed before media appeared")
 
 
 def _launch_failure(exc: Exception) -> str:
@@ -352,12 +379,13 @@ async def _launch(
     for target, path, channel in targets:
         try:
             browser = await engine.launch(
-                headless=not interactive,
+                headless=True,
                 chromium_sandbox=True,
                 executable_path=path,
                 channel=channel,
                 proxy={"server": opts.proxy} if opts.proxy else None,
-                args=None if opts.proxy or opts.use_env else ["--no-proxy-server"],
+                args=["--mute-audio"]
+                + ([] if opts.proxy or opts.use_env else ["--no-proxy-server"]),
                 timeout=15000,
             )
         except (Error, OSError, TimeoutError) as exc:
@@ -425,7 +453,7 @@ async def _started_browser(
 
 
 async def check_browser_startup() -> None:
-    """Exercise the visible launch path from the packaged app, offline."""
+    """Exercise the in-tile launch path from the packaged app, offline."""
     async with _started_browser(
         interactive=True,
         bundled_only=sys.platform == "win32" and getattr(sys, "frozen", False),
@@ -436,17 +464,20 @@ async def check_browser_startup() -> None:
                 raise DiscoveryError("Browser page check failed")
 
 
-async def _browse(url: str, interactive: bool) -> _Discovery:
+async def _browse(url: str, tile: BrowserSession | None) -> _Discovery:
+    interactive = tile is not None
     async with _started_browser(interactive) as browser:
         try:
             async with asyncio.timeout(_INTERACTIVE if interactive else _PATIENCE):
-                return await _observe(browser, url, interactive)
+                return await _observe(browser, url, tile)
         except TimeoutError:
             raise DiscoveryError("No playable media appeared before timeout") from None
 
 
-async def _discover(url: str, interactive: bool, stop: threading.Event) -> _Discovery:
-    task = asyncio.create_task(_browse(url, interactive))
+async def _discover(
+    url: str, tile: BrowserSession | None, stop: threading.Event
+) -> _Discovery:
+    task = asyncio.create_task(_browse(url, tile))
     try:
         while not task.done():
             if stop.is_set():
@@ -472,21 +503,23 @@ def _handoff(url: str, kind: str, agent: str = "") -> ResolvedVideo:
 
 
 def discover_video(
-    url: str, stop: threading.Event, *, interactive: bool
+    url: str, stop: threading.Event, *, tile: BrowserSession | None = None
 ) -> ResolvedVideo:
     if not eligible(url):
         raise DiscoveryError("Unsupported browser link")
     started = time.monotonic()
-    _log.info("Browser discovery requested interactive=%s", interactive)
+    _log.info("Browser discovery requested interactive=%s", tile is not None)
     while not _slot.acquire(timeout=0.1):
         if stop.is_set():
             raise ReadingStopped
     try:
         if stop.is_set():
             raise ReadingStopped
-        discovery = asyncio.run(_discover(url, interactive, stop))
+        discovery = asyncio.run(_discover(url, tile, stop))
         found = discovery.feeds
     finally:
+        if tile is not None:
+            tile.finished.set()
         _slot.release()
     _log.info(
         "Browser closed candidates=%d elapsed_ms=%d",

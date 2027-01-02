@@ -175,7 +175,7 @@ class VideoURLResolverWorker(QObject):
             return self._list(url, e.info)
         except BadURLException as e:
             if strm is None and self._browser_rule(url):
-                return self.resolve_browser(url, interactive=False)
+                return self.resolve_browser(url)
             self._log.error(e)
             return self._error(resolve_error(e, url))
         except Exception as e:
@@ -186,7 +186,7 @@ class VideoURLResolverWorker(QObject):
         # out of the worker thread and leave the video stuck on "loading"
         if resolved is None:
             if strm is None and self._browser_rule(url):
-                return self.resolve_browser(url, interactive=False)
+                return self.resolve_browser(url)
             self._log.error(f"No resolver was able to handle {url}")
             return self._error(unresolved_error(url))
 
@@ -198,12 +198,12 @@ class VideoURLResolverWorker(QObject):
         patterns = Settings().get("streaming/resolver_patterns")
         return patterns.get_resolver(url) == URLResolver.BROWSER
 
-    def resolve_browser(self, url: str, interactive: bool = True) -> None:
+    def resolve_browser(
+        self, url: str, tile: resolver_browser.BrowserSession | None = None
+    ) -> None:
         self.resolving.emit("Playwright")
         try:
-            video = resolver_browser.discover_video(
-                url, self.stop, interactive=interactive
-            )
+            video = resolver_browser.discover_video(url, self.stop, tile=tile)
         except ReadingStopped:
             return
         except Exception as exc:
@@ -260,7 +260,7 @@ class VideoURLResolver(QObject):
     failed = pyqtSignal(object)
 
     _resolve_url = pyqtSignal(str, object)
-    _resolve_browser = pyqtSignal(str)
+    _resolve_browser = pyqtSignal(str, object)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -331,10 +331,14 @@ class VideoURLResolver(QObject):
         self._is_busy = True
         self._resolve_url.emit(url, headers)
 
-    def resolve_browser(self, url: str) -> None:
+    def resolve_browser(self, url: str) -> resolver_browser.BrowserSession:
+        tile = resolver_browser.BrowserSession()
         if not self._is_closed:
             self._is_busy = True
-            self._resolve_browser.emit(url)
+            self._resolve_browser.emit(url, tile)
+        else:
+            tile.finished.set()
+        return tile
 
     # results posted just before cleanup still arrive after it
     def _on_resolved(self, video: ResolvedVideo) -> None:

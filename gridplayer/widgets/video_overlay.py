@@ -50,6 +50,8 @@ from gridplayer.utils.qt import (
 from gridplayer.utils.system.compositor_linux import is_compositor_running
 from gridplayer.utils.system.macos_window import without_window_animation
 from gridplayer.utils.time_txt import get_time_txt, is_short_video, tenths_time_txt
+from gridplayer.utils.url_resolve.resolver_browser import BrowserSession
+from gridplayer.widgets.browser_tile import BrowserTile
 from gridplayer.widgets.video_overlay_bars import (
     OverlayBar,
     OverlayBookmarkMarkers,
@@ -288,6 +290,7 @@ class OverlayBlock(QWidget):
 
         self.setMouseTracking(True)
 
+        self._browser_tile: BrowserTile | None = None
         self._is_chrome_visible = True
         self._is_active = False
         self._mode = OverlayMode.VIDEO
@@ -565,7 +568,7 @@ class OverlayBlock(QWidget):
             text=translate("Overlay", "Try Again"), parent=self
         )
         self.browser_button = OverlayTextButton(
-            text=translate("Overlay", "Try in browser"), parent=self
+            text=translate("Overlay", "Browse in tile"), parent=self
         )
         self.details_button = OverlayTextButton(
             #: button on a cell that failed: shows what went wrong
@@ -615,7 +618,27 @@ class OverlayBlock(QWidget):
         if event.type() == OVERLAY_ACTIVITY_EVENT:
             QGuiApplication.sendEvent(self.parent(), QEvent(OVERLAY_ACTIVITY_EVENT))
 
+    @property
+    def is_browsing(self) -> bool:
+        return self._browser_tile is not None and not self._browser_tile.isHidden()
+
+    def _remove_browser(self) -> None:
+        if self._browser_tile is not None:
+            self._browser_tile.hide()
+            self._browser_tile.deleteLater()
+            self._browser_tile = None
+
+    def show_browser(self, session: BrowserSession) -> None:
+        self._remove_browser()
+        self._browser_tile = BrowserTile(self, session)
+        self._browser_tile.stopped.connect(self.stop_clicked)
+        self._browser_tile.setGeometry(self.rect())
+        self._browser_tile.show()
+        self._browser_tile.raise_()
+
     def resizeEvent(self, event: QResizeEvent) -> None:
+        if self._browser_tile is not None:
+            self._browser_tile.setGeometry(self.rect())
         self._layout = layout_for(self.width(), self.height(), self._layout)
         self.seek_line.setGeometry(
             0, self.height() - SEEK_LINE_BAND_PX, self.width(), SEEK_LINE_BAND_PX
@@ -733,6 +756,8 @@ class OverlayBlock(QWidget):
         """Whether the point, on the screen, is on one of its controls in
         sight."""
 
+        if self.is_browsing and self.isVisible():
+            return self.rect().contains(self.mapFromGlobal(pos))
         if not self.isVisible() or self.control_widget.isHidden():
             return False
 
@@ -1022,6 +1047,8 @@ class OverlayBlock(QWidget):
             return
 
         self._mode = mode
+        if mode is not OverlayMode.LOADING:
+            self._remove_browser()
         self._is_held_slow = False
 
         if mode is OverlayMode.HELD:

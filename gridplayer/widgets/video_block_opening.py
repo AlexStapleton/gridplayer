@@ -37,7 +37,7 @@ class OpeningControl(VideoBlockPart):
         self._browser_retry = False
 
     def try_browser(self) -> None:
-        # Only the explicit retry gets a visible window. Never persist this
+        # Only the explicit retry gets an interactive page in the tile. Never persist this
         # in a playlist or propagate it to a later automatic reload.
         self._browser_retry = True
         try:
@@ -141,7 +141,9 @@ class OpeningControl(VideoBlockPart):
             if self.url_resolver.is_closed:
                 self.reset_resolver()
             if self._browser_retry:
-                self.url_resolver.resolve_browser(str(block.video_params.uri))
+                session = self.url_resolver.resolve_browser(str(block.video_params.uri))
+                block.overlay.show_browser(session)
+                block.overlay_control.show()
             else:
                 self.url_resolver.resolve(
                     str(block.video_params.uri), block.item_headers

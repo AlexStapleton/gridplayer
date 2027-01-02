@@ -12,7 +12,7 @@ two compatibility targets are [streameastos.live](https://streameastos.live/) an
 | --- | --- | --- |
 | 1 | Upstream playback, portable Windows package and recovery regression tests | Upstream through 9e3ca89c integrated locally. Windows retest pending |
 | 2 | Streamlink routing tests, sample event pages and optional browser discovery | Prototype ready for live testing. Nested HLS fixture passed |
-| 3 | Interactive nested players, feed selection and validation | Chromium tests passed for click tracking, preloaded video and manual stream selection. Variant grouping pending |
+| 3 | Interactive nested players, feed selection and validation | In-tile preview and source selection tested on Linux. Windows retest and variant grouping pending |
 | 4 | Session handling, cleanup and live recovery | Browser user agent carried into HLS. Cookie isolation and renewal pending |
 | 5 | Windows hardware checks, resource budgets and release testing | Planned |
 

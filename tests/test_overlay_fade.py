@@ -91,6 +91,7 @@ def _block(mocker, *, is_up, **rules):
     block.view.is_zoom_ui.return_value = False
     block.navigation.is_list_window_shown = False
     block.overlay.is_shown = is_up
+    block.overlay.is_browsing = False
     block.overlay.is_fading_out = False
     overlay_part_of(block, put_away=None)
     return block
@@ -182,3 +183,11 @@ class TestHeldUpWhileItFadedOut:
         block = self._faded(mocker)
 
         block.overlay_control.put_away.assert_called_once_with()
+
+
+def test_in_tile_browser_remains_available_until_discovery_ends(mocker):
+    block = _block(mocker, is_up=True)
+    block.overlay.is_browsing = True
+    block.overlay_control.hide()
+    block.overlay.fade_out.assert_not_called()
+    block.overlay_control.put_away.assert_not_called()

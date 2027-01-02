@@ -225,7 +225,8 @@ class OverlayControl(VideoBlockPart):
             return
 
         is_kept_up = (
-            self._block.ctx.overlay.is_always
+            self._block.overlay.is_browsing
+            or self._block.ctx.overlay.is_always
             or self._block.navigation.is_list_window_shown
         )
         if is_kept_up and self.show():
@@ -294,8 +295,10 @@ class OverlayControl(VideoBlockPart):
             return False
 
         rules = self._block.ctx.overlay
-        return rules.is_always or (
-            not rules.is_never and self._block.navigation.is_list_window_shown
+        return (
+            self._block.overlay.is_browsing
+            or rules.is_always
+            or (not rules.is_never and self._block.navigation.is_list_window_shown)
         )
 
     def set_layout_drag(self, is_layout_drag: bool) -> None:

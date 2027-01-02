@@ -12,16 +12,17 @@
    `uv sync --extra browser`. Outside Windows install Chromium with
    `uv run --extra browser playwright install chromium` or set GP_CHROMIUM_PATH.
 2. Paste an authorized **event URL**. After normal resolution fails, choose
-   **Try in browser**. Press Play in the new window within 60 seconds. Use Stop
-   in the tile to cancel. A successful handoff closes the window automatically.
-3. If multiple requests match, a separate GridPlayer tab offers **Auto**, a
-   numbered list by type and hostname, and **Cancel**. Auto tries up to three
-   candidates. Choosing a number tries only that request. Two entries on the same
-   host may be variants of one stream. No signed paths are shown.
+   **Browse in tile**. The page appears inside the loading cell. Click Play
+   there if required. Use Stop to cancel. Discovery has a 60-second limit.
+3. When the site preloads playlists, **Play detected stream** tries up to
+   three sources automatically when pressed. Use the arrow to cycle through
+   individual requests. Press the chosen source to try only that one. Labels
+   show the type and host. Multiple requests may be variants of the same feed.
+   A single new source after a page click starts the handoff automatically.
 4. For automatic passive discovery on a trusted host, open Settings → Link
    Resolution → Resolver priority patterns. Add its exact hostname as a host
    pattern and select **Playwright fallback**. This tries a 12-second headless
-   session on unsupported pages. A visible retry remains available for clicks.
+   session on unsupported pages. An in-tile retry remains available for clicks.
 5. Enable debug logging to see candidate kinds, response status, elapsed time and
    the selected handoff. Review logs before sharing because other resolvers and
    native players may record URLs.
@@ -35,7 +36,40 @@ headers are not exported. Session-bound streams can still fail.
 Interactive mode follows a click or Enter/Space in the player and its child
 frames. A playing video can reuse a preloaded URL observed in that same frame.
 A blob player with no fresh requests can offer previously seen manifests.
-Headless discovery can still select a preview. Neither site is verified live.
+Passive discovery can still select a preview. Neither site is verified live.
+
+## Windows test checklist
+
+Use a fresh extraction. Enable debug logging before starting. Record the build,
+machine, time and failing step, and redact signed URLs before sharing logs.
+
+| Test | Steps | Expected result |
+| --- | --- | --- |
+| Preloaded page | Paste [HLS.js](https://hlsjs.video-dev.org/demo/), choose Browse in tile, then Play detected stream | Page and controls stay in one tile. Native playback takes over |
+| Specific source | Repeat, use the arrow to cycle through requests, then press a numbered source | Only the chosen request is tried. Some requests are variants of one feed |
+| Resize and cancel | Resize the grid during discovery, then press Stop and retry | Clicks stay aligned, preview closes and the next lookup starts |
+| No media | Open [Example Domain](https://example.com/) and choose Browse in tile | No false stream. Stop works while waiting |
+| Parallel playback | Start [direct HLS](https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8), add a YouTube video and open the demo in a third tile | Seeking one video or cancelling browser discovery leaves the others playing |
+| Two browser lookups | Start the demo twice. Stop the first preview | The second lookup proceeds once the single browser slot is free |
+
+## HLS.js demo regression
+
+The [public demo](https://hlsjs.video-dev.org/demo/) preselects Big Buck Bunny.
+On b7687c54 the Windows user saw the browser open and both direct HLS links
+play, but discovery stopped when the browser closed. The log lacks request
+details. In a Linux Chromium reproduction, three playlists loaded before input.
+Selecting the default again sent no further request.
+
+The updated resolver offers those manifests in the tile before any input.
+In the Linux Qt check the demo stayed in one window, the in-tile action
+resolved five qualities through Streamlink and the preview closed.
+Windows testing and playback of other live sites remain open.
+
+The preview shows a muted headless browser at 800 × 450, capped at four
+updates per second while resolving. Only the latest frame is kept. This is
+a short-lived interaction surface for clicking and scrolling. Browser-native
+popups, text entry and full desktop browsing are outside its scope. Normal
+playback still goes through MPV or VLC.
 
 ## Windows launch troubleshooting
 
@@ -68,7 +102,7 @@ could not find the programs in its expected locations.
   log. Launch diagnostics record the target and a reason category without
   copying browser arguments, signed links or local profile paths.
 - The Windows workflow now sets GP_CHECK_BROWSER=1 for the extracted app's
-  self-check. It must launch a visible browser, evaluate a script on a blank
+  self-check. It must launch the bundled headless browser, evaluate a script on a blank
   page and close the browser before the ZIP can be uploaded.
 - Retest the original event in a clean extraction. Record whether a browser
   opens, the launch target and whether Play produces a media request.
@@ -77,7 +111,7 @@ could not find the programs in its expected locations.
 
 A user opens an authorized event in a tile, chooses a feed if needed, presses Play when
 required, and watches in MPV or VLC. A schedule or homepage may have many events.
-Ask the user to pick one in a visible browser or paste an event URL. Never choose the
+Ask the user to pick one in the tile or paste an event URL. Never choose the
 first media request on a directory page.
 
 | Target | First check | Evidence so far | Next live check |
@@ -141,11 +175,11 @@ No browser runs on a supported URL or after cancellation. Test once with Playwri
 
 ## Phase 3 · Interactive playback and source selection
 
-- [x] Track the latest click or keyboard activation in an isolated visible player.
+- [x] Track the latest click or keyboard activation in the tile preview.
   Ignore earlier requests even if responses arrive late, and exclude sibling frames.
 - [x] Check up to 512 KiB per browser HLS candidate using Streamlink's HTTP session
   and parser. Require a variant or segment. Skip HTML and empty playlists.
-- [x] Offer a numbered choice of network sources in an isolated tab. Test Auto,
+- [x] Offer a numbered choice of network sources inside the loading tile. Test Auto,
   manual selection between two valid HLS URLs on one host, cancellation and preloaded MP4 playback.
 - [ ] Test preloaded blob players and distinguish variants from unrelated feeds.
   Do not automate ad or consent clicks.
