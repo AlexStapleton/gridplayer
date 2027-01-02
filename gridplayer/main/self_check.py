@@ -10,6 +10,7 @@ output was redirected: then the report goes into self-check.txt in the user
 data folder (portable_data in the portable zip).
 """
 
+import os
 import sys
 import time
 from functools import partial
@@ -40,6 +41,9 @@ def run_self_check(files: list[str]) -> int:
         Check("MPV", _check_mpv),
         Check("yt-dlp", _check_ytdlp),
     ]
+
+    if os.getenv("GP_CHECK_BROWSER") == "1":
+        checks.append(Check("Playwright", _check_browser))
 
     for file in files:
         # native: VLC on Windows takes no C:/ path
@@ -95,6 +99,15 @@ def _check_qt() -> CheckResult:
     _app = init_app()
 
     return _passed(f"Qt {QT_VERSION_STR}, {_app.platformName()}")
+
+
+def _check_browser() -> CheckResult:
+    import asyncio
+
+    from gridplayer.utils.url_resolve.resolver_browser import check_browser_startup
+
+    asyncio.run(check_browser_startup())
+    return _passed("browser launched and opened a page")
 
 
 def _check_ytdlp() -> CheckResult:

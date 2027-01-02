@@ -49,7 +49,9 @@ jobs:
           just stamp-dev-version
           just build-win-package
           mv dist/*-portable.zip "dist/GridPlayer-${GITHUB_SHA:0:8}-win64-portable.zip"
-      - name: Check portable playback with MPV and VLC
+      - name: Launch a browser from GridPlayer.exe and check MPV and VLC
+        env:
+          GP_CHECK_BROWSER: "1"
         run: |
           7z x -bd -o"$RUNNER_TEMP/portable" dist/*-portable.zip > /dev/null
           app="$RUNNER_TEMP/portable/GridPlayer"
@@ -62,6 +64,8 @@ jobs:
           cat "$RUNNER_TEMP/self-check.txt"
           cat "$app/portable_data/self-check.txt" 2> /dev/null || true
           [ -z "$failed" ]
+          grep -Fq '[ ok ] Playwright: browser launched and opened a page' "$RUNNER_TEMP/self-check.txt" ||
+            grep -Fq '[ ok ] Playwright: browser launched and opened a page' "$app/portable_data/self-check.txt"
       - uses: actions/upload-artifact@v7
         with:
           name: GridPlayer-browser-win64-portable
