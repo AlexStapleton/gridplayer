@@ -280,6 +280,7 @@ async def _watch_page(
     next_frame = 0.0
     settle_at = 0.0
     previous: tuple[str, ...] = ()
+    valid_labels: list[tuple[str, ...]] = []
     while not page.is_closed():
         now = time.monotonic()
         if playing is not None and playing in observed:
@@ -290,20 +291,28 @@ async def _watch_page(
             if kind in {"hls", "dash"}
             and (selected is None or _in_player(frame, selected))
         }
-        if tuple(feeds) != previous:
-            previous = tuple(feeds)
+        sources = tuple(feeds)
+        if sources != previous:
+            # Qt can still show an earlier list while variants arrive. Its
+            # indices remain valid only when the same URLs are still first.
+            # At most one snapshot per list length, bounded by _MAX_CANDIDATES.
+            if sources[: len(previous)] != previous:
+                valid_labels.clear()
+            previous = sources
             tile.labels = tuple(
                 f"{i}. {kind.upper()} · {urlsplit(src).hostname}"
                 for i, (src, kind) in enumerate(feeds.items(), 1)
             )
+            if sources:
+                valid_labels.append(tile.labels)
             _log.info("Tile browser sources=%d after_input=%s", len(feeds), bool(found))
         choice = tile.choice
         if choice is not None:
             labels, index = choice
-            if labels is tile.labels and feeds:
+            if any(labels is snapshot for snapshot in valid_labels):
                 if index == 0:
                     return feeds
-                if 0 < index <= len(feeds):
+                if 0 < index <= len(labels):
                     src = previous[index - 1]
                     return {src: feeds[src]}
             tile.choice = None

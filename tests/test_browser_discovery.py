@@ -314,7 +314,9 @@ def test_invalid_browser_playlist_is_rejected(event_page, invalid):
 
 
 @pytest.mark.skipif(not os.getenv("GP_TEST_BROWSER"), reason="Needs Edge or Chromium")
-@pytest.mark.parametrize("action", ["Auto", "2.", "3.", "Cancel", "preload", "demo"])
+@pytest.mark.parametrize(
+    "action", ["Auto", "2.", "3.", "Cancel", "preload", "demo", "append", "numbered"]
+)
 def test_interactive_waits_for_selected_frame_and_skips_decoys(
     event_page, mocker, action
 ):
@@ -324,7 +326,7 @@ def test_interactive_waits_for_selected_frame_and_skips_decoys(
     preload = action == "preload"
     url = url.replace("/watch", "/preload" if preload else "/interactive")
     response = "**/clip.mp4" if preload else "**/preview.m3u8"
-    if action == "demo":
+    if action in {"demo", "append", "numbered"}:
         url = url.replace("/interactive", "/preloaded-demo")
         response = "**/manifest"
 
@@ -346,9 +348,10 @@ def test_interactive_waits_for_selected_frame_and_skips_decoys(
                             browser._watch_page(page, url, tile)
                         )
                     player = page.frame_locator("iframe").frame_locator("iframe")
-                    if action == "demo":
-                        await page.locator("select").click()
-                        await page.keyboard.press("Enter")
+                    if action in {"demo", "append", "numbered"}:
+                        if action == "demo":
+                            await page.locator("select").click()
+                            await page.keyboard.press("Enter")
                         expected_count = 2
                     else:
                         button = (page if preload else player).get_by_role("button")
@@ -372,7 +375,16 @@ def test_interactive_waits_for_selected_frame_and_skips_decoys(
                         with pytest.raises(asyncio.CancelledError):
                             await watch
                         return None
-                    tile.choice = tile.labels, {"2.": 2, "3.": 3}.get(action, 0)
+                    displayed = tile.labels
+                    if action in {"append", "numbered"}:
+                        # The browser sees another variant before Qt refreshes.
+                        await page.evaluate("fetch('/sibling.m3u8')")
+                        while len(tile.labels) < 3:
+                            await asyncio.sleep(0.02)
+                    tile.choice = (
+                        displayed,
+                        {"2.": 2, "3.": 3, "numbered": 2}.get(action, 0),
+                    )
                     return await watch
 
     found = asyncio.run(choose())
@@ -382,13 +394,15 @@ def test_interactive_waits_for_selected_frame_and_skips_decoys(
     if preload:
         assert found == {url.replace("/preload", "/clip.mp4"): "file"}
         return
-    if action == "demo":
+    if action in {"demo", "append", "numbered"}:
         media = url.replace("preloaded-demo", "live.m3u8")
     alternate = media.replace("live.m3u8", "manifest")
-    if action == "3.":
+    if action in {"3.", "numbered"}:
         media = alternate
     expected = {media}
-    if action in {"Auto", "demo"}:
+    if action == "append":
+        expected.add(media.replace("live.m3u8", "sibling.m3u8"))
+    if action in {"Auto", "demo", "append"}:
         expected.add(alternate)
     if action == "Auto":
         expected.add(media.replace("live.m3u8", "empty.m3u8"))

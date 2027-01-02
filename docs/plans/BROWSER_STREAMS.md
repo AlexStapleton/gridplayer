@@ -52,6 +52,22 @@ machine, time and failing step, and redact signed URLs before sharing logs.
 | Parallel playback | Start [direct HLS](https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8), add a YouTube video and open the demo in a third tile | Seeking one video or cancelling browser discovery leaves the others playing |
 | Two browser lookups | Start the demo twice. Stop the first preview | The second lookup proceeds once the single browser slot is free |
 
+### More public test pages
+
+Copy the link address into a tile. If ordinary resolution fails, choose
+**Browse in tile**. A preview is muted and limited to four updates per second.
+Check smooth motion and audio after the preview closes.
+
+- [Tears of Steel](https://hlsjs.video-dev.org/demo/?src=https%3A%2F%2Fdemo.unified-streaming.com%2Fk8s%2Ffeatures%2Fstable%2Fvideo%2Ftears-of-steel%2Ftears-of-steel.ism%2F.m3u8)
+  exercises adaptive playback. Seek forward and back after playback begins.
+- [ARTE China](https://hlsjs.video-dev.org/demo/?src=https%3A%2F%2Ftest-streams.mux.dev%2Ftest_001%2Fstream.m3u8)
+  exercises selection while new variants arrive. Press **Play detected stream**
+  as soon as it becomes available. One click should be enough.
+- [Angel One](https://hlsjs.video-dev.org/demo/?src=https%3A%2F%2Fstorage.googleapis.com%2Fshaka-demo-assets%2Fangel-one-hls%2Fhls.m3u8)
+  includes separate audio. Check sound and synchronization after seeking.
+- [Apple BipBop direct HLS](https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8)
+  is a control for native playback without opening the browser.
+
 ## HLS.js demo regression
 
 The [public demo](https://hlsjs.video-dev.org/demo/) preselects Big Buck Bunny.
