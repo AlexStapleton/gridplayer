@@ -5,7 +5,7 @@
 ## Try the prototype
 
 1. Extract the Windows browser artifact and the portable ZIP inside it to a new
-   folder. Launch GridPlayer.exe with Microsoft Edge installed. The app includes
+   folder. Launch GridPlayer.exe with Microsoft Edge or Google Chrome installed. The app includes
    Playwright and its driver. No Python installation or existing browser profile
    is needed. For a source checkout, install the browser extra with
    `uv sync --extra browser`. Outside Windows install Chromium with
@@ -35,6 +35,25 @@ Interactive mode follows a click or Enter/Space in the player and its child
 frames. A playing video can reuse a preloaded URL observed in that same frame.
 A blob player with no fresh requests can offer previously seen manifests.
 Headless discovery can still select a preview. Neither site is verified live.
+
+## Windows launch troubleshooting
+
+The 36020152 Windows test build reported “Could not launch Edge or Chromium”
+on a Golygoals event before page navigation. That build tried Edge only by
+default. It checked the driver version and native playback separately.
+The exact launch failure on the user's PC remains unknown.
+
+- The next build tries installed Edge, then installed Chrome on launch failure.
+  A configured GP_CHROMIUM_PATH takes precedence and is used exclusively.
+  The browser uses a fresh profile with its sandbox enabled.
+- Check for “Playwright driver failed” versus “Browser launch failed” in the
+  log. Launch diagnostics record the target and a reason category without
+  copying browser arguments, signed links or local profile paths.
+- The Windows workflow now sets GP_CHECK_BROWSER=1 for the extracted app's
+  self-check. It must launch a visible browser, evaluate a script on a blank
+  page and close the browser before the ZIP can be uploaded.
+- Retest the original event in a clean extraction. Record whether a browser
+  opens, the launch target and whether Play produces a media request.
 
 ## Goal and evidence
 

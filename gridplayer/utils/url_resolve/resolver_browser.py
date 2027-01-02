@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -16,7 +17,16 @@ from gridplayer.utils.qt import translate
 from gridplayer.utils.url_resolve.static import ResolvedVideo
 
 if TYPE_CHECKING:
-    from playwright.async_api import Browser, Frame, Page, Request, Response
+    from collections.abc import AsyncGenerator
+
+    from playwright.async_api import (
+        Browser,
+        BrowserType,
+        Frame,
+        Page,
+        Request,
+        Response,
+    )
 
 _log = logging.getLogger(__name__)
 _slot = threading.BoundedSemaphore(1)
@@ -286,7 +296,79 @@ async def _watch_page(page: "Page", url: str, interactive: bool) -> dict[str, st
         ready.clear()
 
 
-async def _browse(url: str, interactive: bool) -> _Discovery:
+def _launch_failure(exc: Exception) -> str:
+    # Only classify the message. Raw Playwright exceptions include paths,
+    # proxy arguments, temporary profile names and browser output.
+    detail = str(exc).lower()
+    if (
+        isinstance(exc, FileNotFoundError)
+        or "doesn't exist" in detail
+        or "not found" in detail
+    ):
+        return "missing"
+    if isinstance(exc, PermissionError) or any(
+        word in detail for word in ("access is denied", "eacces", "eperm")
+    ):
+        return "permission"
+    if isinstance(exc, TimeoutError) or "timeout" in detail:
+        return "timeout"
+    if "closed" in detail or "exited" in detail:
+        return "exited"
+    return "startup"
+
+
+async def _launch(engine: "BrowserType", interactive: bool) -> "Browser":
+    from playwright.async_api import Error
+
+    opts = network_opts()
+    path = os.environ.get("GP_CHROMIUM_PATH") or None
+    windows = sys.platform == "win32" and path is None
+    channels: tuple[str | None, ...] = ("msedge", "chrome") if windows else (None,)
+    failures = []
+    for channel in channels:
+        target = channel or ("configured" if path else "chromium")
+        try:
+            browser = await engine.launch(
+                headless=not interactive,
+                chromium_sandbox=True,
+                executable_path=path,
+                channel=channel,
+                proxy={"server": opts.proxy} if opts.proxy else None,
+                args=None if opts.proxy or opts.use_env else ["--no-proxy-server"],
+                timeout=15000,
+            )
+        except (Error, OSError, TimeoutError) as exc:
+            reason = _launch_failure(exc)
+            _log.warning("Browser launch failed target=%s reason=%s", target, reason)
+            failures.append(reason)
+            continue
+        _log.info("Browser launched target=%s interactive=%s", target, interactive)
+        return browser
+    if path:
+        raise DiscoveryError(
+            translate("BrowserDiscovery", "Check the browser set in GP_CHROMIUM_PATH")
+        )
+    if "permission" in failures:
+        raise DiscoveryError(
+            translate("BrowserDiscovery", "Permission denied when starting the browser")
+        )
+    if "timeout" in failures:
+        raise DiscoveryError(translate("BrowserDiscovery", "Browser startup timed out"))
+    if windows:
+        if all(reason == "missing" for reason in failures):
+            raise DiscoveryError(
+                translate("BrowserDiscovery", "Install Microsoft Edge or Google Chrome")
+            )
+        raise DiscoveryError(
+            translate(
+                "BrowserDiscovery", "Edge and Chrome failed to start. Check the log."
+            )
+        )
+    raise DiscoveryError(translate("BrowserDiscovery", "Could not start Chromium"))
+
+
+@asynccontextmanager
+async def _started_browser(interactive: bool) -> "AsyncGenerator[Browser, None]":
     try:
         from playwright.async_api import Error, async_playwright
     except ImportError:
@@ -294,33 +376,40 @@ async def _browse(url: str, interactive: bool) -> _Discovery:
             "Install the optional Playwright browser package"
         ) from None
 
-    opts = network_opts()
-    path = os.environ.get("GP_CHROMIUM_PATH")
-    edge = sys.platform == "win32" and not path
     launched = False
     try:
         async with async_playwright() as driver:
-            async with await driver.chromium.launch(
-                headless=not interactive,
-                chromium_sandbox=True,
-                executable_path=path,
-                channel="msedge" if edge else None,
-                proxy={"server": opts.proxy} if opts.proxy else None,
-                args=None if opts.proxy or opts.use_env else ["--no-proxy-server"],
-                timeout=10000,
-            ) as browser:
+            async with await _launch(driver.chromium, interactive) as browser:
                 launched = True
-                async with asyncio.timeout(_INTERACTIVE if interactive else _PATIENCE):
-                    return await _observe(browser, url, interactive)
-    except TimeoutError:
-        raise DiscoveryError("No playable media appeared before timeout") from None
-    except (Error, OSError):
-        message = (
-            "Browser navigation failed"
-            if launched
-            else "Could not launch Edge or Chromium"
-        )
-        raise DiscoveryError(message) from None
+                yield browser
+    except (Error, OSError) as exc:
+        if launched:
+            raise DiscoveryError("Browser navigation failed") from None
+        _log.warning("Playwright driver failed reason=%s", _launch_failure(exc))
+        raise DiscoveryError(
+            translate(
+                "BrowserDiscovery",
+                "Playwright driver failed to start. Extract the complete ZIP.",
+            )
+        ) from None
+
+
+async def check_browser_startup() -> None:
+    """Exercise the visible launch path from the packaged app, offline."""
+    async with _started_browser(interactive=True) as browser:
+        async with asyncio.timeout(10):
+            page = await browser.new_page()
+            if await page.evaluate("1 + 1") != 2:
+                raise DiscoveryError("Browser page check failed")
+
+
+async def _browse(url: str, interactive: bool) -> _Discovery:
+    async with _started_browser(interactive) as browser:
+        try:
+            async with asyncio.timeout(_INTERACTIVE if interactive else _PATIENCE):
+                return await _observe(browser, url, interactive)
+        except TimeoutError:
+            raise DiscoveryError("No playable media appeared before timeout") from None
 
 
 async def _discover(url: str, interactive: bool, stop: threading.Event) -> _Discovery:

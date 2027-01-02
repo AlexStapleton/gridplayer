@@ -368,3 +368,48 @@ def test_browser_agent_reaches_hls_and_proxy_session(event_page):
     stream = browser._handoff(bound, "hls", "GridPlayerTest").streams.best[1]
     assert stream.url == bound
     assert stream.session.session_headers["User-Agent"] == "GridPlayerTest"
+
+
+def test_windows_launch_retries_chrome_with_sandbox(monkeypatch, mocker, caplog):
+    api = pytest.importorskip("playwright.async_api")
+    engine = mocker.Mock()
+    launched = object()
+    engine.launch = mocker.AsyncMock(
+        side_effect=[api.Error("not found: PRIVATE_PATH"), launched]
+    )
+
+    async def launch():
+        monkeypatch.setattr(browser.sys, "platform", "win32")
+        monkeypatch.delenv("GP_CHROMIUM_PATH", raising=False)
+        return await browser._launch(engine, interactive=True)
+
+    assert asyncio.run(launch()) is launched
+    calls = engine.launch.await_args_list
+    assert [call.kwargs["channel"] for call in calls] == ["msedge", "chrome"]
+    assert all(
+        call.kwargs["chromium_sandbox"] and not call.kwargs["headless"]
+        for call in calls
+    )
+    assert "PRIVATE_PATH" not in caplog.text
+
+
+def test_configured_browser_does_not_fall_back(monkeypatch, mocker):
+    pytest.importorskip("playwright.async_api")
+    engine = mocker.Mock()
+    engine.launch = mocker.AsyncMock(side_effect=FileNotFoundError())
+    monkeypatch.setenv("GP_CHROMIUM_PATH", "missing.exe")
+    with pytest.raises(browser.DiscoveryError, match="GP_CHROMIUM_PATH"):
+        asyncio.run(browser._launch(engine, interactive=False))
+    engine.launch.assert_awaited_once()
+    assert engine.launch.await_args.kwargs["executable_path"] == "missing.exe"
+
+
+def test_driver_failure_is_distinct_from_browser_launch(mocker):
+    api = pytest.importorskip("playwright.async_api")
+    driver = mocker.patch.object(api, "async_playwright")
+    driver.return_value.__aenter__.side_effect = api.Error(
+        "Cannot launch Node.js PRIVATE_PATH"
+    )
+    with pytest.raises(browser.DiscoveryError, match="driver failed") as error:
+        asyncio.run(browser._browse(PAGE, True))
+    assert "PRIVATE_PATH" not in str(error.value)
