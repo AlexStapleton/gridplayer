@@ -21,6 +21,7 @@ from gridplayer.utils.url_resolve import resolver_browser as browser
 from gridplayer.utils.url_resolve import url_resolve as routing
 from gridplayer.utils.url_resolve.static import (
     BadURLException,
+    HTMLPageError,
     NoResolverPlugin,
     ResolvedVideo,
 )
@@ -85,6 +86,29 @@ def test_browser_fallback_requires_rule_and_failure(settings, mocker):
     assert fallback.call_count == 1
 
 
+def test_html_offers_browser_without_repeating_native_resolution(settings, mocker):
+    worker = routing.VideoURLResolverWorker()
+    failed = []
+    worker.failed.connect(failed.append)
+    mocker.patch.object(routing, "resolve_url", side_effect=HTMLPageError("HTML"))
+    discover = mocker.patch.object(browser, "discover_video")
+    worker.resolve(PAGE + "?src=video.m3u8")
+    assert not failed[0].is_retryable
+    assert "Browse in tile" in failed[0].about
+    discover.assert_not_called()
+
+
+def test_discovery_failure_logs_safe_reason(caplog, mocker):
+    worker = routing.VideoURLResolverWorker()
+    discover = mocker.patch.object(browser, "discover_video")
+    discover.side_effect = browser.DiscoveryError("No compatible media found")
+    worker.resolve_browser(PAGE)
+    assert "No compatible media found" in caplog.text
+    discover.side_effect = RuntimeError("secret-path")
+    worker.resolve_browser(PAGE)
+    assert "secret-path" not in caplog.text
+
+
 def test_proxy_resolution_cannot_start_browser(settings, mocker):
     opt_in(settings)
     fallback = mocker.patch.object(browser, "discover_video")
@@ -126,6 +150,16 @@ class EventHandler(QuietHandler):
             self.send(
                 200,
                 f'<iframe src="{self.server.frame}"></iframe>'.encode(),
+                Content_Type="text/html",
+            )
+        elif self.path.startswith("/declared"):
+            self.send(
+                200,
+                b"""<video></video><input type="url">
+                <script>
+                document.querySelector("input").value = location.origin + "/live.m3u8";
+                fetch("/preview.m3u8").then(() => fetch("/live.m3u8"));
+                </script>""",
                 Content_Type="text/html",
             )
         elif self.path == "/preloaded-demo":
@@ -240,6 +274,21 @@ def test_handoff_through_streamlink(event_page, path):
     media = media.replace("live.m3u8", path)
     result = browser._handoff(media, "hls")
     assert result.streams.best[1].url == media
+
+
+@pytest.mark.skipif(not os.getenv("GP_TEST_BROWSER"), reason="Needs Edge or Chromium")
+@pytest.mark.parametrize("query", [False, True])
+def test_auto_handoff_matches_observed_source(event_page, query):
+    root = event_page[0].removesuffix("/watch")
+    url = root + "/declared"
+    if query:
+        url += "?src=" + root + "/preview.m3u8"
+    tile = browser.BrowserSession()
+    video = browser.discover_video(url, threading.Event(), tile=tile)
+    assert tile.finished.is_set()
+    assert video.streams.best[1].url == root + (
+        "/preview.m3u8" if query else "/live.m3u8"
+    )
 
 
 @pytest.mark.skipif(not os.getenv("GP_TEST_BROWSER"), reason="Needs Edge or Chromium")

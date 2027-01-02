@@ -30,9 +30,11 @@ from gridplayer.utils.media_lists.list_progress import (
 from gridplayer.utils.media_lists.strm import read_strm
 from gridplayer.utils.misc import is_url
 from gridplayer.utils.off_thread import interface_first
+from gridplayer.utils.qt import translate
 from gridplayer.utils.url_resolve import resolver_browser, resolvers
 from gridplayer.utils.url_resolve.static import (
     BadURLException,
+    HTMLPageError,
     NoResolverPlugin,
     PlaylistURLError,
     ResolvedList,
@@ -176,6 +178,23 @@ class VideoURLResolverWorker(QObject):
         except BadURLException as e:
             if strm is None and self._browser_rule(url):
                 return self.resolve_browser(url)
+            if (
+                isinstance(e, HTMLPageError)
+                and strm is None
+                and resolver_browser.eligible(url)
+            ):
+                return self._unplayable(
+                    ShownError(
+                        title=translate("BrowserDiscovery", "Web page detected"),
+                        about=translate(
+                            "BrowserDiscovery",
+                            "Choose Browse in tile to find the video.",
+                        ),
+                        host=host_of(url),
+                        raw="Direct link returned HTML",
+                        is_retryable=False,
+                    )
+                )
             self._log.error(e)
             return self._error(resolve_error(e, url))
         except Exception as e:
@@ -207,14 +226,18 @@ class VideoURLResolverWorker(QObject):
         except ReadingStopped:
             return
         except Exception as exc:
-            self._log.warning("Browser discovery ended (%s)", type(exc).__name__)
             reason = (
                 str(exc)
                 if isinstance(exc, resolver_browser.DiscoveryError)
                 else "Browser discovery failed"
             )
             self._unplayable(
-                ShownError(title=reason, where="Playwright", is_retryable=False)
+                ShownError(
+                    title=reason,
+                    where="Playwright",
+                    raw=f"Playwright ({type(exc).__name__}) {reason}",
+                    is_retryable=False,
+                )
             )
             return
         if not self.stop.is_set():

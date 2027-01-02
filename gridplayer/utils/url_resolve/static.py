@@ -21,6 +21,10 @@ class BadURLException(Exception):
     """Exception for bad URLs"""
 
 
+class HTMLPageError(BadURLException):
+    """The direct link returned a web page instead of media."""
+
+
 class NoResolverPlugin(Exception):
     """Exception for no resolver plugin"""
 

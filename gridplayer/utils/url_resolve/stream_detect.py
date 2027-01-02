@@ -8,7 +8,7 @@ from streamlink.stream.http import HTTPStream
 
 from gridplayer.utils.net.network import configure_session
 from gridplayer.utils.url_resolve.mp4 import is_fragmented
-from gridplayer.utils.url_resolve.static import BadURLException
+from gridplayer.utils.url_resolve.static import HTMLPageError
 
 MANIFEST_HEAD = 4096
 FILE_HEAD = 64 * 1024
@@ -117,8 +117,8 @@ def is_http_live_stream(
 
     # not using HEAD because some servers will return bad code
     with session.http.request("GET", url, stream=True) as response:
-        if "text/html" in response.headers.get("Content-Type", ""):
-            raise BadURLException(f"URL returned html page {url}")
+        if "text/html" in response.headers.get("Content-Type", "").lower():
+            raise HTMLPageError(f"URL returned html page {url}")
         size = int(response.headers.get("Content-Length", 0))
 
     return size == 0

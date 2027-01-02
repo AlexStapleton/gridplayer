@@ -114,6 +114,7 @@ class BrowserSession:
         self.frame = b""
         self.labels: tuple[str, ...] = ()
         self.finished = threading.Event()
+        self.selecting = threading.Event()
         self.commands: Queue[tuple[str, float, float]] = Queue(maxsize=16)
         self.choice: tuple[tuple[str, ...], int] | None = None
 
@@ -165,6 +166,24 @@ async def _observe(
         return _Discovery(await _watch_page(page, url, tile), agent)
     finally:
         await context.close()
+
+
+# Compare in the page. Neither form values nor arbitrary query URLs are
+# exported. Only already observed main-frame playlists can be selected.
+_MATCH_SOURCE = """
+sources => {
+    if (document.querySelectorAll("video").length !== 1) return -1;
+    const declared = new URL(location.href).searchParams.get("src");
+    if (declared) return sources.indexOf(declared);
+    const controls = document.querySelectorAll(
+        'input[type=url], input[type=text], input:not([type]), select'
+    );
+    const matches = sources.filter(src =>
+        Array.from(controls).some(el => el.value === src && el.getClientRects().length)
+    );
+    return matches.length === 1 ? sources.indexOf(matches[0]) : -1;
+}
+"""
 
 
 async def _watch_page(
@@ -278,6 +297,7 @@ async def _watch_page(
     # A page may have already loaded all of its playlists. Make those
     # available immediately, without automatically taking a preview.
     next_frame = 0.0
+    check_source_at = 0.0
     settle_at = 0.0
     previous: tuple[str, ...] = ()
     valid_labels: list[tuple[str, ...]] = []
@@ -293,6 +313,7 @@ async def _watch_page(
         }
         sources = tuple(feeds)
         if sources != previous:
+            check_source_at = now + 0.8
             # Qt can still show an earlier list while variants arrive. Its
             # indices remain valid only when the same URLs are still first.
             # At most one snapshot per list length, bounded by _MAX_CANDIDATES.
@@ -316,13 +337,34 @@ async def _watch_page(
                     src = previous[index - 1]
                     return {src: feeds[src]}
             tile.choice = None
-        if found:
+        if found and not tile.selecting.is_set():
             if not settle_at:
                 settle_at = now + 0.8
             if now >= settle_at and len(found) == 1:
                 return found
         else:
             settle_at = 0
+        if (
+            sources
+            and selected is None
+            and not tile.selecting.is_set()
+            and now >= check_source_at
+        ):
+            check_source_at = now + 1
+            candidates = [src for src in sources if (page.main_frame, src) in observed]
+            index = await page.evaluate(_MATCH_SOURCE, candidates)
+            if (
+                type(index) is int
+                and 0 <= index < len(candidates)
+                and tile.choice is None
+                and tile.commands.empty()
+                and not tile.selecting.is_set()
+                and selected is None
+                and (page.main_frame, candidates[index]) in observed
+            ):
+                src = candidates[index]
+                _log.info("Tile browser matched page source kind=%s", feeds[src])
+                return {src: feeds[src]}
         await tile.handle_input(page)
         if now >= next_frame:
             # A low-rate preview exists only during discovery. Native
@@ -480,6 +522,10 @@ async def _browse(url: str, tile: BrowserSession | None) -> _Discovery:
             async with asyncio.timeout(_INTERACTIVE if interactive else _PATIENCE):
                 return await _observe(browser, url, tile)
         except TimeoutError:
+            if tile is not None and tile.labels:
+                raise DiscoveryError(
+                    "Timed out waiting for a stream selection"
+                ) from None
             raise DiscoveryError("No playable media appeared before timeout") from None
 
 

@@ -12,9 +12,13 @@
    `uv sync --extra browser`. Outside Windows install Chromium with
    `uv run --extra browser playwright install chromium` or set GP_CHROMIUM_PATH.
 2. Paste an authorized **event URL**. After normal resolution fails, choose
-   **Browse in tile**. The page appears inside the loading cell. Click Play
+   **Browse in tile** on each web page. A direct HTML response now offers
+   this action without three automatic retries. The page appears inside the
+   loading cell. Click Play
    there if required. Use Stop to cancel. Discovery has a 60-second limit.
-3. When the site preloads playlists, **Play detected stream** tries up to
+3. On a single-video page, a playlist matching the page's `src` query
+   or a unique visible source field starts automatically once observed in
+   the main frame. Other preloads stay selectable. **Play detected stream** tries up to
    three sources automatically when pressed. Use the arrow to cycle through
    individual requests. Press the chosen source to try only that one. Labels
    show the type and host. Multiple requests may be variants of the same feed.
@@ -45,7 +49,7 @@ machine, time and failing step, and redact signed URLs before sharing logs.
 
 | Test | Steps | Expected result |
 | --- | --- | --- |
-| Preloaded page | Paste [HLS.js](https://hlsjs.video-dev.org/demo/), choose Browse in tile, then Play detected stream | Page and controls stay in one tile. Native playback takes over |
+| Preloaded page | Paste [HLS.js](https://hlsjs.video-dev.org/demo/), choose Browse in tile once | Native playback takes over automatically in the same tile |
 | Specific source | Repeat, use the arrow to cycle through requests, then press a numbered source | Only the chosen request is tried. Some requests are variants of one feed |
 | Resize and cancel | Resize the grid during discovery, then press Stop and retry | Clicks stay aligned, preview closes and the next lookup starts |
 | No media | Open [Example Domain](https://example.com/) and choose Browse in tile | No false stream. Stop works while waiting |
@@ -75,6 +79,19 @@ On b7687c54 the Windows user saw the browser open and both direct HLS links
 play, but discovery stopped when the browser closed. The log lacks request
 details. In a Linux Chromium reproduction, three playlists loaded before input.
 Selecting the default again sent no further request.
+
+The January 1 Windows log showed four HTML failures per page for the four
+demo links. A playlist suffix in a query string led Streamlink to parse HTML.
+One browser session ended with no recorded reason. The new failure log
+includes the safe discovery reason. To retest, paste all four demo pages,
+choose **Browse in tile** on each and verify four advancing playback clocks.
+Discovery queues one browser at a time. Check that YouTube stays on yt-dlp.
+
+Linux real-app retest with all four public pages and Qt mouse clicks passed.
+VLC software initialized all four with sequential clicks. MPV software queued
+all four lookups and each playback clock advanced by more than one second
+during the same interval. The cloud test excluded its HTTP proxy for local
+player connections. Windows GPU decoding and audible output remain unverified.
 
 The updated resolver offers those manifests in the tile before any input.
 In the Linux Qt check the demo stayed in one window, the in-tile action

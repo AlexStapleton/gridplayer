@@ -149,6 +149,7 @@ class BrowserTile(QWidget):
         self.play.setToolTip(title)
 
     def _next(self) -> None:
+        self.session.selecting.set()
         self._index = (self._index + 1) % (len(self._labels) + 1)
         self._label()
 
